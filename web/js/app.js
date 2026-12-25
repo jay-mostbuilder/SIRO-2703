@@ -17,8 +17,9 @@ import {
   saveAuthorizedUser,
   toggleAuthorizedUserActive,
   deleteAuthorizedUser,
-  listenMediaConfig,
-  saveMediaConfig,
+  getCachedMediaUrl,
+  resolveMediaUrl,
+  hydrateMediaImages,
   uploadPhotoToStorage,
   uploadBlueprintToStorage
 } from './db.js';
@@ -60,7 +61,7 @@ const state = {
   activities: [],
   materials: [],
   authorizedUsers: [],
-  mediaConfig: { provider: 'cloudinary', cloudName: '', uploadPreset: '', folder: 'siro2703' },
+  mediaConfig: { provider: 'firestore', cloudName: '', uploadPreset: '', folder: 'siro2703' },
   tool: 'line',
   activeStatusId: 'trunking',
   strokeWidth: 14,
@@ -144,10 +145,6 @@ function startListeners(user) {
     listenScopedCollection('material_logs', user.isAdmin, user.uid, (list) => {
       state.materials = list;
       render();
-    }),
-    listenMediaConfig((cfg) => {
-      state.mediaConfig = cfg;
-      if (state.screen === 'admin') render();
     })
   );
   if (user.isAdmin) {
@@ -348,7 +345,7 @@ function renderWorkspaceView() {
       ${photos.length === 0 ? `<div class="empty-state">Belum ada foto bukti. Foto yang diunggah akan langsung tampil di APK & Web.</div>`
       : `<div class="photo-grid">${photos.map((p, idx) => `
         <div class="photo-card">
-          <img src="${safeUrl(p.url)}" alt="Foto ${idx + 1}" />
+          <img src="${safeUrl(getCachedMediaUrl(p.url))}" data-media-ref="${escapeHtml(p.url)}" alt="Foto ${idx + 1}" />
           <div class="photo-body">
             <input class="input" data-photo-cap="${idx}" value="${escapeHtml(p.caption || '')}" placeholder="Keterangan foto…" />
             <div class="row-between mt-8">
@@ -376,7 +373,7 @@ function renderWorkspaceView() {
             </div>
             <div class="meta mt-8">${escapeHtml(iss.area || '-')} • Status: <strong>${escapeHtml(iss.status)}</strong></div>
             ${iss.description ? `<p style="margin:6px 0;font-size:13px">${escapeHtml(iss.description)}</p>` : ''}
-            ${iss.photos?.length ? `<div class="photo-thumb-row">${iss.photos.map((p) => `<img class="photo-thumb" src="${safeUrl(p.url)}" alt="Bukti" />`).join('')}</div>` : ''}
+            ${iss.photos?.length ? `<div class="photo-thumb-row">${iss.photos.map((p) => `<img class="photo-thumb" src="${safeUrl(getCachedMediaUrl(p.url))}" data-media-ref="${escapeHtml(p.url)}" alt="Bukti" />`).join('')}</div>` : ''}
             <div class="row-gap mt-8 no-print">
               <button type="button" class="btn btn-outline btn-sm" data-edit-issue="${escapeHtml(iss.id)}">Edit</button>
               <button type="button" class="btn btn-danger btn-sm" data-del-issue="${escapeHtml(iss.id)}">Hapus</button>
@@ -482,7 +479,7 @@ function renderActivitiesView() {
           <div class="meta mt-8">${escapeHtml(act.vendorName)} • ${escapeHtml(act.category)} • ${escapeHtml(act.zone)}</div>
           <div class="progress-track mt-8"><div class="progress-fill" style="width:${Math.max(0, Math.min(100, Number(act.progressPercent) || 0))}%"></div></div>
           <div class="meta mt-8">Progress ${Number(act.progressPercent) || 0}% • ${Number(act.manpowerCount) || 0} pekerja ${act.actualOutput ? `• ${escapeHtml(act.actualOutput)}` : ''}</div>
-          ${act.photos?.length ? `<div class="photo-thumb-row">${act.photos.map((p) => `<img class="photo-thumb" src="${safeUrl(p.url)}" alt="Foto activity" />`).join('')}</div>` : ''}
+          ${act.photos?.length ? `<div class="photo-thumb-row">${act.photos.map((p) => `<img class="photo-thumb" src="${safeUrl(getCachedMediaUrl(p.url))}" data-media-ref="${escapeHtml(p.url)}" alt="Foto activity" />`).join('')}</div>` : ''}
           <div class="row-gap mt-8 no-print">
             <button type="button" class="btn btn-outline btn-sm" data-edit-act="${escapeHtml(act.id)}">Edit</button>
             <button type="button" class="btn btn-danger btn-sm" data-del-act="${escapeHtml(act.id)}">Hapus</button>
@@ -524,23 +521,15 @@ function renderAdminView() {
   if (!state.auth.isAdmin) {
     return `<div class="empty-state">Halaman ini khusus Administrator.</div>`;
   }
-  const cfg = state.mediaConfig || {};
-  const isReady = Boolean(cfg.cloudName && cfg.uploadPreset);
   return `
     <div class="card">
       <div class="row-between">
         <div>
-          <h3 style="margin:0">Penyimpanan Foto & Denah (Cloudinary Gratis)</h3>
-          <div class="meta">Tanpa kartu kredit & tanpa upgrade Blaze — sinkron otomatis ke APK & Web</div>
+          <h3 style="margin:0">Penyimpanan Foto &amp; Denah Otomatis</h3>
+          <div class="meta">Gratis lewat Firestore antara Android APK &amp; Web PWA — tanpa API key, tanpa akun tambahan, dan tanpa kartu kredit.</div>
         </div>
-        <span class="pill ${isReady ? 'pill-green' : 'pill-orange'}">${isReady ? 'Aktif' : 'Belum Diatur'}</span>
+        <span class="pill pill-green">Aktif</span>
       </div>
-      <div class="grid-3 mt-12">
-        <div class="field"><label>Cloud Name</label><input id="cld-name" class="input" value="${escapeHtml(cfg.cloudName || '')}" placeholder="cth: dxyz123abc" /></div>
-        <div class="field"><label>Unsigned Upload Preset</label><input id="cld-preset" class="input" value="${escapeHtml(cfg.uploadPreset || '')}" placeholder="cth: siro2703_unsigned" /></div>
-        <div class="field"><label>Folder (opsional)</label><input id="cld-folder" class="input" value="${escapeHtml(cfg.folder || 'siro2703')}" /></div>
-      </div>
-      <button type="button" class="btn btn-primary btn-sm" id="btn-save-cloudinary">Simpan Pengaturan Cloudinary</button>
     </div>
     <div class="card">
       <div class="row-between">
@@ -586,7 +575,7 @@ async function handleBlueprintUpload(file) {
     return;
   }
   const sheet = activeSheet() || { id: makeId('sheet'), name: 'Sheet 1 - Utama' };
-  toast('Mengunggah denah ke Cloudinary…');
+  toast('Mengunggah denah ke cloud gratis…');
   try {
     let blob = file;
     if (file.type === 'application/pdf') {
@@ -600,7 +589,7 @@ async function handleBlueprintUpload(file) {
     await saveProject({ ...proj, sheets: updatedSheets, activeSheetId: sheet.id }, state.auth.isAdmin);
     toast('Denah berhasil disinkronkan ke cloud!');
   } catch (err) {
-    toast(`Upload denah gagal: ${err?.message || 'Atur Cloudinary di menu Admin'}`);
+    toast(`Upload denah gagal: ${err?.message || 'Coba ulangi beberapa saat lagi.'}`);
   }
 }
 
@@ -652,6 +641,7 @@ function render() {
     <main class="app-main">${mainHtml}</main>`;
 
   bindEvents(root);
+  hydrateMediaImages(root);
 }
 
 function bindEvents(root) {
@@ -763,9 +753,11 @@ function bindEvents(root) {
           });
         }
       });
+      const rawBlueprintUrl = sheet?.blueprintUrl || '';
+      const cachedBlueprintUrl = getCachedMediaUrl(rawBlueprintUrl);
       editor.setState({
         sheetId: sheet?.id || '',
-        blueprintUrl: sheet?.blueprintUrl || '',
+        blueprintUrl: cachedBlueprintUrl,
         statuses: proj?.statuses || DEFAULT_STATUSES,
         markings: rep.markings || [],
         issues: proj ? state.issues.filter((i) => i.projectId === proj.id) : state.issues,
@@ -774,6 +766,13 @@ function bindEvents(root) {
         strokeWidth: state.strokeWidth
       });
       state.blueprintEditor = editor;
+      if (rawBlueprintUrl && !cachedBlueprintUrl) {
+        resolveMediaUrl(rawBlueprintUrl).then((resolved) => {
+          if (resolved && state.blueprintEditor === editor) {
+            editor.setState({ blueprintUrl: resolved });
+          }
+        }).catch(() => {});
+      }
       window.addEventListener('resize', () => state.blueprintEditor?.resize(), { once: true });
 
       root.querySelector('#sel-sheet')?.addEventListener('change', async (e) => {
@@ -801,14 +800,14 @@ function bindEvents(root) {
     const rep = activeReport();
     const files = Array.from(e.target.files || []);
     if (!rep || !files.length) return;
-    toast('Mengunggah foto ke Cloudinary…');
+    toast('Mengunggah foto ke cloud gratis…');
     try {
       const uploaded = [];
       for (const f of files) uploaded.push(await uploadPhotoToStorage('report', rep.id, f));
       await saveDailyReport({ ...rep, photos: [...(rep.photos || []), ...uploaded] }, lockedVendor());
       toast('Foto tersimpan & tersinkronisasi!');
     } catch (err) {
-      toast(`Upload foto gagal: ${err?.message || 'Atur Cloudinary di menu Admin'}`);
+      toast(`Upload foto gagal: ${err?.message || 'Coba ulangi beberapa saat lagi.'}`);
     }
     e.target.value = '';
   });
@@ -979,18 +978,6 @@ function bindEvents(root) {
   });
 
   // Admin
-  root.querySelector('#btn-save-cloudinary')?.addEventListener('click', async () => {
-    try {
-      await saveMediaConfig({
-        cloudName: root.querySelector('#cld-name').value,
-        uploadPreset: root.querySelector('#cld-preset').value,
-        folder: root.querySelector('#cld-folder').value
-      });
-      toast('Pengaturan Cloudinary tersimpan & aktif untuk APK + Web!');
-    } catch (err) {
-      toast(`Gagal menyimpan: ${err.message}`);
-    }
-  });
   root.querySelector('#btn-new-proj')?.addEventListener('click', () => {
     openNewProjectModal(async ({ name, sheetName }) => {
       const sheetId = makeId('sheet');

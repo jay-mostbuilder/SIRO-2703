@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -12,6 +13,10 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js';
 import { auth, db } from './auth.js';
 import { encodeEmailKey, makeId, DEFAULT_STATUSES } from './utils.js';
+
+export const MEDIA_SCHEME = 'firestore://media/';
+const resolvedMediaCache = new Map();
+const pendingMediaPromises = new Map();
 
 function requireUid() {
   const uid = auth.currentUser?.uid;
@@ -34,100 +39,111 @@ function sortByDateDesc(list) {
 }
 
 // ============================================================================
-// CLOUDINARY FREE UNSIGNED UPLOADS (Photos & Blueprints)
-// Config stored in Firestore at app_config/media (Admin writes, all authorized read)
+// BUILT-IN FREE FIRESTORE CHUNKED MEDIA STORAGE (ZERO API KEY!)
+// Stores compressed photos & blueprints in media_assets/{id}/chunks/{index}
+// Works 100% free on Firebase Spark & syncs real-time between Android APK & Web PWA.
 // ============================================================================
-let cachedMediaConfig = null;
-
 export function listenMediaConfig(onData) {
-  return onSnapshot(
-    doc(db, 'app_config', 'media'),
-    (snap) => {
-      if (!snap.exists()) {
-        cachedMediaConfig = { provider: 'cloudinary', cloudName: '', uploadPreset: '', folder: 'siro2703' };
-      } else {
-        const d = snap.data() || {};
-        cachedMediaConfig = {
-          provider: d.provider || 'cloudinary',
-          cloudName: String(d.cloudName || '').trim(),
-          uploadPreset: String(d.uploadPreset || '').trim(),
-          folder: String(d.folder || 'siro2703').trim() || 'siro2703'
-        };
-      }
-      onData(cachedMediaConfig);
-    },
-    () => onData(cachedMediaConfig || { provider: 'cloudinary', cloudName: '', uploadPreset: '', folder: 'siro2703' })
-  );
+  onData({ provider: 'firestore', cloudName: '', uploadPreset: '', folder: 'siro2703' });
+  return () => {};
 }
 
-export async function saveMediaConfig({ cloudName, uploadPreset, folder = 'siro2703' }) {
-  const uid = requireUid();
-  const cleanCloud = String(cloudName || '').trim();
-  const cleanPreset = String(uploadPreset || '').trim();
-  const cleanFolder = String(folder || 'siro2703').trim().slice(0, 80) || 'siro2703';
-  if (!/^[a-zA-Z0-9_-]{2,80}$/.test(cleanCloud)) {
-    throw new Error('Cloud Name hanya boleh huruf, angka, - atau _.');
-  }
-  if (!/^[a-zA-Z0-9_-]{2,80}$/.test(cleanPreset)) {
-    throw new Error('Upload Preset hanya boleh huruf, angka, - atau _.');
-  }
-  await setDoc(doc(db, 'app_config', 'media'), {
-    provider: 'cloudinary',
-    cloudName: cleanCloud,
-    uploadPreset: cleanPreset,
-    folder: cleanFolder,
-    updatedByUid: uid,
-    updatedAt: serverTimestamp()
-  });
-  cachedMediaConfig = { provider: 'cloudinary', cloudName: cleanCloud, uploadPreset: cleanPreset, folder: cleanFolder };
+export async function saveMediaConfig() {
+  // No external configuration required
 }
 
-async function requireMediaConfig() {
-  if (cachedMediaConfig?.cloudName && cachedMediaConfig?.uploadPreset) return cachedMediaConfig;
-  const snap = await getDoc(doc(db, 'app_config', 'media'));
-  if (snap.exists()) {
-    const d = snap.data() || {};
-    const cfg = {
-      provider: d.provider || 'cloudinary',
-      cloudName: String(d.cloudName || '').trim(),
-      uploadPreset: String(d.uploadPreset || '').trim(),
-      folder: String(d.folder || 'siro2703').trim() || 'siro2703'
+export function isFirestoreMediaUrl(url) {
+  return String(url || '').startsWith(MEDIA_SCHEME);
+}
+
+export function getCachedMediaUrl(url) {
+  const s = String(url || '').trim();
+  if (!s) return '';
+  if (s.startsWith('https://') || s.startsWith('http://') || s.startsWith('data:image/') || s.startsWith('blob:')) {
+    return s;
+  }
+  return resolvedMediaCache.get(s) || '';
+}
+
+function base64ToUint8Array(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const idx = result.indexOf(',');
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
     };
-    cachedMediaConfig = cfg;
-    if (cfg.cloudName && cfg.uploadPreset) return cfg;
-  }
-  throw new Error('Cloudinary belum diatur. Admin dapat mengisi Cloud Name & Unsigned Upload Preset di menu Admin.');
-}
-
-async function uploadBlobToCloudinary(blob, subFolder, publicId, isPdf = false) {
-  const cfg = await requireMediaConfig();
-  const maxBytes = isPdf ? 15 * 1024 * 1024 : 10 * 1024 * 1024;
-  if (blob.size > maxBytes) {
-    throw new Error(`Ukuran file melebihi batas ${isPdf ? 15 : 10} MB.`);
-  }
-  const resourceType = isPdf ? 'raw' : 'image';
-  const fullFolder = `${cfg.folder.replace(/^\/+|\/+$/g, '')}/${subFolder}`;
-  const fd = new FormData();
-  fd.append('file', blob);
-  fd.append('upload_preset', cfg.uploadPreset);
-  fd.append('folder', fullFolder);
-  fd.append('public_id', publicId);
-
-  const res = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/${resourceType}/upload`, {
-    method: 'POST',
-    body: fd
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.readAsDataURL(blob);
   });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok || !json.secure_url) {
-    throw new Error(json?.error?.message || `Upload Cloudinary gagal (HTTP ${res.status}).`);
-  }
-  return {
-    downloadUrl: json.secure_url,
-    storagePath: json.public_id || `${fullFolder}/${publicId}`
-  };
 }
 
-async function compressImageBlob(file, maxDim = 1600, quality = 0.82) {
+export async function resolveMediaUrl(url) {
+  const s = String(url || '').trim();
+  if (!s) return '';
+  if (s.startsWith('https://') || s.startsWith('http://') || s.startsWith('data:image/') || s.startsWith('blob:')) {
+    return s;
+  }
+  if (!s.startsWith(MEDIA_SCHEME)) return '';
+  if (resolvedMediaCache.has(s)) return resolvedMediaCache.get(s);
+  if (pendingMediaPromises.has(s)) return pendingMediaPromises.get(s);
+
+  const assetId = s.slice(MEDIA_SCHEME.length).trim();
+  const promise = (async () => {
+    try {
+      const metaSnap = await getDoc(doc(db, 'media_assets', assetId));
+      const mimeType = metaSnap.exists() ? (metaSnap.data()?.mimeType || 'image/jpeg') : 'image/jpeg';
+      const chunksSnap = await getDocs(collection(db, 'media_assets', assetId, 'chunks'));
+      if (chunksSnap.empty) return '';
+      const ordered = chunksSnap.docs
+        .map((d) => ({ idx: Number(d.data()?.index ?? d.id) || 0, data: String(d.data()?.data || '') }))
+        .sort((a, b) => a.idx - b.idx);
+      const b64 = ordered.map((c) => c.data).join('');
+      const bytes = base64ToUint8Array(b64);
+      const blob = new Blob([bytes], { type: mimeType });
+      const objUrl = URL.createObjectURL(blob);
+      resolvedMediaCache.set(s, objUrl);
+      return objUrl;
+    } catch (err) {
+      console.warn('Gagal memuat media Firestore:', assetId, err);
+      return '';
+    } finally {
+      pendingMediaPromises.delete(s);
+    }
+  })();
+
+  pendingMediaPromises.set(s, promise);
+  return promise;
+}
+
+export async function hydrateMediaImages(container) {
+  if (!container) return;
+  const imgs = Array.from(container.querySelectorAll('img[data-media-ref]'));
+  await Promise.all(imgs.map(async (img) => {
+    const ref = img.getAttribute('data-media-ref') || '';
+    if (!ref) return;
+    const cached = getCachedMediaUrl(ref);
+    if (cached) {
+      img.src = cached;
+      return;
+    }
+    const resolved = await resolveMediaUrl(ref);
+    if (resolved && img.isConnected) {
+      img.src = resolved;
+    }
+  }));
+}
+
+async function compressImageBlob(file, maxDim = 1280, quality = 0.74) {
   if (!file.type || !file.type.startsWith('image/')) return { blob: file, aspectRatio: 4 / 3 };
   return new Promise((resolve) => {
     const img = new Image();
@@ -144,6 +160,8 @@ async function compressImageBlob(file, maxDim = 1600, quality = 0.82) {
       canvas.width = width;
       canvas.height = height;
       const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
       canvas.toBlob(
         (blob) => resolve({ blob: blob || file, aspectRatio: width / Math.max(height, 1) }),
@@ -159,18 +177,58 @@ async function compressImageBlob(file, maxDim = 1600, quality = 0.82) {
   });
 }
 
-export async function uploadPhotoToStorage(entityType, entityId, file) {
+async function uploadBlobToFirestoreChunks(blob, entityType, fileName) {
   const uid = requireUid();
+  const isPdf = blob.type === 'application/pdf';
+  const mimeType = isPdf ? 'application/pdf' : 'image/jpeg';
+  if (blob.size <= 0 || blob.size > 6 * 1024 * 1024) {
+    throw new Error('Ukuran file melebihi batas 6 MB setelah kompresi.');
+  }
+  const b64 = await blobToBase64(blob);
+  const chunkSize = 320000;
+  const chunks = [];
+  for (let i = 0; i < b64.length; i += chunkSize) {
+    chunks.push(b64.slice(i, i + chunkSize));
+  }
+  if (chunks.length < 1 || chunks.length > 25) {
+    throw new Error('Ukuran file melebihi batas penyimpanan gratis Firestore.');
+  }
+  const safeName = String(fileName || (isPdf ? 'denah.pdf' : 'image.jpg'))
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 140);
+  const assetId = makeId(`ma_${entityType}`).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const metaRef = doc(db, 'media_assets', assetId);
+  await setDoc(metaRef, {
+    ownerUid: uid,
+    entityType,
+    mimeType,
+    fileName: safeName,
+    chunkCount: chunks.length,
+    totalBytes: blob.size,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+  for (let i = 0; i < chunks.length; i += 1) {
+    await setDoc(doc(db, 'media_assets', assetId, 'chunks', String(i)), {
+      index: i,
+      data: chunks[i]
+    });
+  }
+  const refUrl = `${MEDIA_SCHEME}${assetId}`;
+  // Prime local cache immediately so UI renders instantly without re-downloading
+  resolvedMediaCache.set(refUrl, URL.createObjectURL(blob));
+  return {
+    downloadUrl: refUrl,
+    storagePath: `media_assets/${assetId}`
+  };
+}
+
+export async function uploadPhotoToStorage(entityType, entityId, file) {
+  requireUid();
+  const safeType = ['report', 'issue', 'activity'].includes(entityType) ? entityType : 'report';
   const photoId = makeId('ph');
-  const safeType = String(entityType || 'photo').replace(/[^a-zA-Z0-9_-]/g, '');
-  const safeEntity = String(entityId || 'item').replace(/[^a-zA-Z0-9_-]/g, '');
-  const { blob, aspectRatio } = await compressImageBlob(file, 1600, 0.82);
-  const uploaded = await uploadBlobToCloudinary(
-    blob,
-    `photos/${uid}/${safeType}`,
-    `${safeEntity}_${photoId}`,
-    false
-  );
+  const { blob, aspectRatio } = await compressImageBlob(file, 1280, 0.72);
+  const uploaded = await uploadBlobToFirestoreChunks(blob, safeType, `${entityId}_${photoId}.jpg`);
   const now = new Date();
   return {
     id: photoId,
@@ -184,19 +242,13 @@ export async function uploadPhotoToStorage(entityType, entityId, file) {
 
 export async function uploadBlueprintToStorage(projectId, sheetId, blob, fileName) {
   requireUid();
-  const safeProj = String(projectId || 'proj').replace(/[^a-zA-Z0-9_-]/g, '');
-  const safeSheet = String(sheetId || 'sheet').replace(/[^a-zA-Z0-9_-]/g, '');
   const isPdf = blob.type === 'application/pdf';
-  const uploaded = await uploadBlobToCloudinary(
-    blob,
-    `blueprints/${safeProj}`,
-    `${safeSheet}_${Date.now()}`,
-    isPdf
-  );
+  const finalBlob = isPdf ? blob : (await compressImageBlob(blob, 1800, 0.78)).blob;
+  const uploaded = await uploadBlobToFirestoreChunks(finalBlob, 'blueprint', fileName || (isPdf ? 'denah.pdf' : 'denah.jpg'));
   return {
     blueprintUrl: uploaded.downloadUrl,
     blueprintStoragePath: uploaded.storagePath,
-    blueprintName: fileName || (isPdf ? 'denah.pdf' : 'denah.png')
+    blueprintName: fileName || (isPdf ? 'denah.pdf' : 'denah.jpg')
   };
 }
 

@@ -511,6 +511,50 @@ service cloud.firestore {
       allow delete: if configId == 'media' && isAdmin();
     }
 
+    match /media_assets/{assetId} {
+      allow get: if isValidId(assetId) && isActiveAuthorizedUser();
+      allow list: if isAdmin();
+
+      allow create: if isActiveAuthorizedUser()
+        && isValidId(assetId)
+        && request.resource.data.keys().hasAll(['ownerUid', 'entityType', 'mimeType', 'fileName', 'chunkCount', 'totalBytes', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['ownerUid', 'entityType', 'mimeType', 'fileName', 'chunkCount', 'totalBytes', 'createdAt', 'updatedAt'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.entityType in ['blueprint', 'report', 'issue', 'activity']
+        && request.resource.data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+        && isBoundedStr(request.resource.data.fileName, 160)
+        && request.resource.data.chunkCount is int && request.resource.data.chunkCount >= 1 && request.resource.data.chunkCount <= 25
+        && request.resource.data.totalBytes is int && request.resource.data.totalBytes >= 1 && request.resource.data.totalBytes <= 8000000
+        && isValidTimestamp(request.resource.data.createdAt)
+        && isValidTimestamp(request.resource.data.updatedAt);
+
+      allow update: if isActiveAuthorizedUser()
+        && isValidId(assetId)
+        && (isAdmin() || resource.data.ownerUid == request.auth.uid)
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && isValidTimestamp(request.resource.data.updatedAt);
+
+      allow delete: if isValidId(assetId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.ownerUid == request.auth.uid)
+      );
+
+      match /chunks/{chunkId} {
+        allow get, list: if isActiveAuthorizedUser();
+
+        allow create, update: if isActiveAuthorizedUser()
+          && request.resource.data.keys().hasAll(['index', 'data'])
+          && request.resource.data.keys().hasOnly(['index', 'data'])
+          && request.resource.data.index is int && request.resource.data.index >= 0 && request.resource.data.index < 25
+          && request.resource.data.data is string && request.resource.data.data.size() <= 450000;
+
+        allow delete: if isAdmin()
+          || (isActiveAuthorizedUser()
+            && exists(/databases/$(database)/documents/media_assets/$(assetId))
+            && get(/databases/$(database)/documents/media_assets/$(assetId)).data.ownerUid == request.auth.uid);
+      }
+    }
+
     // Default deny everything else
     match /{document=**} {
       allow read, write: if false;

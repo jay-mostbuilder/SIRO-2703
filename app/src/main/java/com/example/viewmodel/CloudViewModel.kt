@@ -593,7 +593,7 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun cacheRemotePhoto(photo: PhotoEvidence, key: String): PhotoEvidence {
         val sync = projectSync ?: return photo
-        if (photo.filePath.isNotBlank() || !photo.downloadUrl.startsWith("https://")) return photo
+        if (photo.filePath.isNotBlank() || !com.example.firebase.CloudStorageHelper.isRemoteUrl(photo.downloadUrl)) return photo
         val cached = sync.storage.ensureLocalCache(photo.downloadUrl, "photos", key, "jpg")
         return if (!cached.isNullOrBlank()) photo.copy(filePath = cached) else photo
     }

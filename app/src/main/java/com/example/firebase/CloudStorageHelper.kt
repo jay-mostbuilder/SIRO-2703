@@ -1,6 +1,9 @@
 package com.example.firebase
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.util.Log
 import com.example.R
 import com.google.firebase.FirebaseApp
@@ -14,12 +17,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 
@@ -29,20 +29,22 @@ data class UploadedAsset(
 )
 
 data class MediaStorageConfig(
-    val provider: String = "cloudinary",
+    val provider: String = "firestore",
     val cloudName: String = "",
     val uploadPreset: String = "",
     val folder: String = "siro2703"
 ) {
     val isConfigured: Boolean
-        get() = cloudName.isNotBlank() && uploadPreset.isNotBlank()
+        get() = true
 }
 
 /**
- * Uploads photos & blueprint images/PDFs to free Cloudinary unsigned storage
- * (no credit card / no Firebase Blaze plan required).
- * Public cloudName + unsigned uploadPreset are stored in Firestore at app_config/media
- * and managed by Admin in real time across Android APK & Web PWA.
+ * Built-in zero-API-key media storage powered by Firestore chunked documents
+ * (`media_assets/{assetId}` + `chunks/{index}`).
+ *
+ * - 100% FREE on Firebase Spark (no credit card, no Blaze upgrade, no Cloudinary API key!)
+ * - Syncs photos & blueprints in real time between Android APK and Web PWA.
+ * - Also continues to display any existing https:// image URLs transparently.
  */
 class CloudStorageHelper(context: Context) {
 
@@ -62,165 +64,116 @@ class CloudStorageHelper(context: Context) {
 
     private val auth: FirebaseAuth? = runCatching { FirebaseAuth.getInstance() }.getOrNull()
 
-    @Volatile
-    private var cachedConfig: MediaStorageConfig? = null
-
     fun observeMediaConfig(): Flow<MediaStorageConfig> = callbackFlow {
-        val fs = db
-        if (fs == null) {
-            trySend(MediaStorageConfig())
-            awaitClose { }
-            return@callbackFlow
-        }
-        val reg = fs.collection("app_config").document("media")
-            .addSnapshotListener { snap, error ->
-                if (error != null || snap == null || !snap.exists()) {
-                    trySend(cachedConfig ?: MediaStorageConfig())
-                    return@addSnapshotListener
-                }
-                val cfg = MediaStorageConfig(
-                    provider = snap.getString("provider") ?: "cloudinary",
-                    cloudName = snap.getString("cloudName").orEmpty().trim(),
-                    uploadPreset = snap.getString("uploadPreset").orEmpty().trim(),
-                    folder = snap.getString("folder").orEmpty().trim().ifBlank { "siro2703" }
-                )
-                cachedConfig = cfg
-                trySend(cfg)
-            }
-        awaitClose { reg.remove() }
+        trySend(MediaStorageConfig(provider = "firestore"))
+        awaitClose { }
     }
 
-    suspend fun saveMediaConfig(cloudName: String, uploadPreset: String, folder: String = "siro2703"): Result<Unit> {
-        val fs = db ?: return Result.failure(IllegalStateException("Firestore belum siap."))
-        val uid = auth?.currentUser?.uid ?: return Result.failure(IllegalStateException("Belum login."))
-        val cleanCloud = cloudName.trim()
-        val cleanPreset = uploadPreset.trim()
-        val cleanFolder = folder.trim().ifBlank { "siro2703" }.take(80)
-        if (!Regex("^[a-zA-Z0-9_\\-]{2,80}$").matches(cleanCloud)) {
-            return Result.failure(IllegalArgumentException("Cloud Name hanya boleh huruf, angka, - atau _."))
-        }
-        if (!Regex("^[a-zA-Z0-9_\\-]{2,80}$").matches(cleanPreset)) {
-            return Result.failure(IllegalArgumentException("Upload Preset hanya boleh huruf, angka, - atau _."))
-        }
-        return try {
-            fs.collection("app_config").document("media").set(
-                mapOf(
-                    "provider" to "cloudinary",
-                    "cloudName" to cleanCloud,
-                    "uploadPreset" to cleanPreset,
-                    "folder" to cleanFolder,
-                    "updatedByUid" to uid,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            cachedConfig = MediaStorageConfig("cloudinary", cleanCloud, cleanPreset, cleanFolder)
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    private suspend fun requireConfig(): MediaStorageConfig {
-        cachedConfig?.takeIf { it.isConfigured }?.let { return it }
-        val fs = db ?: throw IllegalStateException("Firestore belum siap.")
-        val snap = fs.collection("app_config").document("media").get().await()
-        if (snap.exists()) {
-            val cfg = MediaStorageConfig(
-                provider = snap.getString("provider") ?: "cloudinary",
-                cloudName = snap.getString("cloudName").orEmpty().trim(),
-                uploadPreset = snap.getString("uploadPreset").orEmpty().trim(),
-                folder = snap.getString("folder").orEmpty().trim().ifBlank { "siro2703" }
-            )
-            cachedConfig = cfg
-            if (cfg.isConfigured) return cfg
-        }
-        throw IllegalStateException("Cloudinary belum diatur. Admin dapat mengisi Cloud Name & Upload Preset di menu Admin.")
-    }
+    suspend fun saveMediaConfig(
+        cloudName: String,
+        uploadPreset: String,
+        folder: String = "siro2703"
+    ): Result<Unit> = Result.success(Unit)
 
     private fun safeSegment(raw: String, fallback: String = "item"): String {
-        val cleaned = raw.trim().replace(Regex("[^A-Za-z0-9._-]+"), "_").take(80)
+        val cleaned = raw.trim().replace(Regex("[^A-Za-z0-9._-]+"), "_").take(64)
         return cleaned.ifBlank { fallback }
     }
 
-    private suspend fun uploadToCloudinary(
+    private fun compressImageToJpeg(file: File, maxDim: Int, quality: Int): ByteArray {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val rawW = bounds.outWidth
+        val rawH = bounds.outHeight
+        if (rawW <= 0 || rawH <= 0) {
+            return file.readBytes()
+        }
+        var sampleSize = 1
+        while (maxOf(rawW / sampleSize, rawH / sampleSize) > maxDim * 2) {
+            sampleSize *= 2
+        }
+        val decoded = BitmapFactory.decodeFile(
+            file.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        ) ?: return file.readBytes()
+
+        val scale = minOf(1f, maxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat())
+        val finalBmp = if (scale < 0.99f) {
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        } else decoded
+
+        val out = ByteArrayOutputStream()
+        finalBmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        if (finalBmp !== decoded) finalBmp.recycle()
+        decoded.recycle()
+        return out.toByteArray()
+    }
+
+    private suspend fun uploadToFirestoreChunks(
         file: File,
-        subFolder: String,
-        publicId: String,
-        isPdf: Boolean
+        entityType: String,
+        displayName: String,
+        maxDim: Int,
+        quality: Int
     ): Result<UploadedAsset> = withContext(Dispatchers.IO) {
         if (!file.exists()) {
             return@withContext Result.failure(IllegalArgumentException("File lokal tidak ditemukan."))
         }
-        val maxBytes = if (isPdf) 15L * 1024L * 1024L else 10L * 1024L * 1024L
-        if (file.length() > maxBytes) {
-            return@withContext Result.failure(IllegalArgumentException("Ukuran file melebihi batas upload."))
-        }
+        val fs = db ?: return@withContext Result.failure(IllegalStateException("Firestore belum siap."))
+        val uid = auth?.currentUser?.uid ?: return@withContext Result.failure(IllegalStateException("Sesi login berakhir."))
+
         return@withContext try {
-            val cfg = requireConfig()
-            val resourceType = if (isPdf) "raw" else "image"
-            val endpoint = URL("https://api.cloudinary.com/v1_1/${cfg.cloudName}/$resourceType/upload")
-            val boundary = "----SIRO2703Boundary${UUID.randomUUID().toString().replace("-", "")}"
-            val fullFolder = "${cfg.folder.trim('/')}/$subFolder"
+            val isPdf = file.extension.equals("pdf", ignoreCase = true)
+            val bytes = if (isPdf) file.readBytes() else compressImageToJpeg(file, maxDim, quality)
+            val mimeType = if (isPdf) "application/pdf" else "image/jpeg"
 
-            val conn = (endpoint.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 20_000
-                readTimeout = 45_000
-                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            if (bytes.isEmpty() || bytes.size > 6_000_000) {
+                return@withContext Result.failure(IllegalArgumentException("Ukuran file terlalu besar (maks 6 MB setelah kompresi)."))
             }
 
-            fun writeField(out: BufferedOutputStream, name: String, value: String) {
-                out.write("--$boundary\r\n".toByteArray())
-                out.write("Content-Disposition: form-data; name=\"$name\"\r\n\r\n".toByteArray())
-                out.write("$value\r\n".toByteArray())
+            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val chunkSize = 320_000
+            val chunks = b64.chunked(chunkSize)
+            if (chunks.size > 25) {
+                return@withContext Result.failure(IllegalArgumentException("File melebihi batas chunk penyimpanan gratis."))
             }
 
-            val mime = when (file.extension.lowercase()) {
-                "jpg", "jpeg" -> "image/jpeg"
-                "webp" -> "image/webp"
-                "pdf" -> "application/pdf"
-                else -> "image/png"
-            }
-
-            BufferedOutputStream(conn.outputStream).use { out ->
-                writeField(out, "upload_preset", cfg.uploadPreset)
-                writeField(out, "folder", fullFolder)
-                writeField(out, "public_id", publicId)
-
-                out.write("--$boundary\r\n".toByteArray())
-                out.write("Content-Disposition: form-data; name=\"file\"; filename=\"${safeSegment(file.name, "upload.jpg")}\"\r\n".toByteArray())
-                out.write("Content-Type: $mime\r\n\r\n".toByteArray())
-                FileInputStream(file).use { input -> input.copyTo(out) }
-                out.write("\r\n--$boundary--\r\n".toByteArray())
-                out.flush()
-            }
-
-            val code = conn.responseCode
-            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            conn.disconnect()
-
-            if (code !in 200..299) {
-                val msg = runCatching { JSONObject(body).optJSONObject("error")?.optString("message") }.getOrNull()
-                return@withContext Result.failure(
-                    IllegalStateException(msg?.ifBlank { null } ?: "Upload Cloudinary gagal (HTTP $code).")
+            val assetId = "ma_${entityType}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val docRef = fs.collection("media_assets").document(assetId)
+            docRef.set(
+                mapOf(
+                    "ownerUid" to uid,
+                    "entityType" to entityType,
+                    "mimeType" to mimeType,
+                    "fileName" to safeSegment(displayName, if (isPdf) "denah.pdf" else "image.jpg").take(140),
+                    "chunkCount" to chunks.size,
+                    "totalBytes" to bytes.size,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+            ).await()
+
+            chunks.forEachIndexed { idx, data ->
+                docRef.collection("chunks").document(idx.toString()).set(
+                    mapOf("index" to idx, "data" to data)
+                ).await()
             }
 
-            val json = JSONObject(body)
-            val secureUrl = json.optString("secure_url")
-            val storedPublicId = json.optString("public_id", "$fullFolder/$publicId")
-            if (!secureUrl.startsWith("https://")) {
-                return@withContext Result.failure(IllegalStateException("URL Cloudinary tidak valid."))
-            }
-            Result.success(UploadedAsset(storagePath = storedPublicId, downloadUrl = secureUrl))
+            Result.success(
+                UploadedAsset(
+                    storagePath = "media_assets/$assetId",
+                    downloadUrl = "$MEDIA_SCHEME$assetId"
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Cloudinary upload failed: ${e.message}", e)
+            Log.e(TAG, "Firestore media upload failed: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -230,19 +183,13 @@ class CloudStorageHelper(context: Context) {
         sheetId: String,
         localPath: String,
         displayName: String
-    ): Result<UploadedAsset> {
-        val file = File(localPath)
-        val isPdf = file.extension.equals("pdf", ignoreCase = true)
-        val safeProj = safeSegment(projectId, "proj")
-        val safeSheet = safeSegment(sheetId, "sheet")
-        val safeName = safeSegment(displayName.substringBeforeLast('.'), "blueprint")
-        return uploadToCloudinary(
-            file = file,
-            subFolder = "blueprints/$safeProj",
-            publicId = "${safeSheet}_${safeName}_${System.currentTimeMillis()}",
-            isPdf = isPdf
-        )
-    }
+    ): Result<UploadedAsset> = uploadToFirestoreChunks(
+        file = File(localPath),
+        entityType = "blueprint",
+        displayName = displayName,
+        maxDim = 1800,
+        quality = 78
+    )
 
     suspend fun uploadPhotoFile(
         ownerUid: String,
@@ -251,31 +198,55 @@ class CloudStorageHelper(context: Context) {
         photoId: String,
         localPath: String
     ): Result<UploadedAsset> {
-        val file = File(localPath)
-        val safeUid = safeSegment(ownerUid, "user")
-        val safeType = safeSegment(entityType, "photo")
-        val safeEntity = safeSegment(entityId, "item")
-        val safePhoto = safeSegment(photoId, "img")
-        return uploadToCloudinary(
-            file = file,
-            subFolder = "photos/$safeUid/$safeType",
-            publicId = "${safeEntity}_${safePhoto}",
-            isPdf = false
+        val safeType = when (entityType) {
+            "report", "issue", "activity" -> entityType
+            else -> "report"
+        }
+        return uploadToFirestoreChunks(
+            file = File(localPath),
+            entityType = safeType,
+            displayName = "${entityId}_${photoId}.jpg",
+            maxDim = 1280,
+            quality = 72
         )
     }
 
     /**
-     * Downloads a remote Cloudinary HTTPS URL into the local cache folder if not already cached.
+     * Resolves a remote media URL (`firestore://media/<id>` or `https://...`) into a local cache file.
      */
-    suspend fun ensureLocalCache(downloadUrl: String, folder: String, key: String, ext: String = "png"): String? =
+    suspend fun ensureLocalCache(downloadUrl: String, folder: String, key: String, ext: String = "jpg"): String? =
         withContext(Dispatchers.IO) {
-            if (!downloadUrl.startsWith("https://")) return@withContext null
+            if (downloadUrl.isBlank()) return@withContext null
             val dir = File(appContext.filesDir, folder).apply { mkdirs() }
             val safeKey = safeSegment(key, "asset")
             val outFile = File(dir, "cloud_${safeKey}.$ext")
             if (outFile.exists() && outFile.length() > 0L) {
                 return@withContext outFile.absolutePath
             }
+
+            if (downloadUrl.startsWith(MEDIA_SCHEME)) {
+                val assetId = downloadUrl.removePrefix(MEDIA_SCHEME).trim()
+                val fs = db ?: return@withContext null
+                return@withContext try {
+                    val chunksSnap = fs.collection("media_assets").document(assetId)
+                        .collection("chunks").get().await()
+                    if (chunksSnap.isEmpty) return@withContext null
+                    val joined = chunksSnap.documents
+                        .sortedBy { it.getLong("index") ?: it.id.toLongOrNull() ?: 0L }
+                        .joinToString("") { it.getString("data").orEmpty() }
+                    val bytes = Base64.decode(joined, Base64.DEFAULT)
+                    FileOutputStream(outFile).use { it.write(bytes) }
+                    outFile.absolutePath
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Firestore media download failed for $assetId: ${e.message}")
+                    runCatching { outFile.delete() }
+                    null
+                }
+            }
+
+            if (!downloadUrl.startsWith("https://")) return@withContext null
             return@withContext try {
                 URL(downloadUrl).openStream().use { input ->
                     FileOutputStream(outFile).use { output -> input.copyTo(output) }
@@ -291,6 +262,10 @@ class CloudStorageHelper(context: Context) {
         }
 
     companion object {
-        private const val TAG = "SIRO2703Cloudinary"
+        const val MEDIA_SCHEME = "firestore://media/"
+        private const val TAG = "SIRO2703Media"
+
+        fun isRemoteUrl(url: String): Boolean =
+            url.startsWith("https://") || url.startsWith(MEDIA_SCHEME)
     }
 }

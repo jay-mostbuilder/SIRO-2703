@@ -87,7 +87,7 @@ class CloudProjectSync(context: Context) {
         photos: List<PhotoEvidence>
     ): List<PhotoEvidence> {
         return photos.map { photo ->
-            if (photo.downloadUrl.startsWith("https://") || photo.filePath.isBlank()) {
+            if (CloudStorageHelper.isRemoteUrl(photo.downloadUrl) || photo.filePath.isBlank()) {
                 photo
             } else {
                 val res = storage.uploadPhotoFile(ownerUid, entityType, entityId, photo.id, photo.filePath)
@@ -125,7 +125,7 @@ class CloudProjectSync(context: Context) {
         return try {
             val uid = requireUid()
             val syncedSheets = project.sheets.map { sheet ->
-                if (sheet.blueprintUrl.startsWith("https://") || sheet.blueprintPath.isBlank()) {
+                if (CloudStorageHelper.isRemoteUrl(sheet.blueprintUrl) || sheet.blueprintPath.isBlank()) {
                     sheet
                 } else {
                     val up = storage.uploadBlueprintFile(project.id, sheet.id, sheet.blueprintPath, sheet.blueprintName)
@@ -200,7 +200,7 @@ class CloudProjectSync(context: Context) {
             val bpUrl = (m["blueprintUrl"] as? String).orEmpty()
             val bpStorage = (m["blueprintStoragePath"] as? String).orEmpty()
             val ext = bpName.substringAfterLast('.', "png").lowercase().take(4).ifBlank { "png" }
-            val localCached = if (bpUrl.startsWith("https://")) {
+            val localCached = if (CloudStorageHelper.isRemoteUrl(bpUrl)) {
                 storage.ensureLocalCache(bpUrl, "blueprints", "${doc.id}_$id", if (ext == "pdf") "png" else ext) ?: ""
             } else ""
             BlueprintSheet(
@@ -335,7 +335,7 @@ class CloudProjectSync(context: Context) {
         val photos = doc.photos.mapNotNull { m ->
             val p = mapToPhoto(m)
             if (p.id.isBlank()) return@mapNotNull null
-            val cached = if (p.downloadUrl.startsWith("https://")) {
+            val cached = if (CloudStorageHelper.isRemoteUrl(p.downloadUrl)) {
                 storage.ensureLocalCache(p.downloadUrl, "photos", "rep_${doc.id}_${p.id}", "jpg") ?: ""
             } else ""
             p.copy(filePath = cached)
@@ -446,7 +446,7 @@ class CloudProjectSync(context: Context) {
         val photos = doc.photos.mapNotNull { m ->
             val p = mapToPhoto(m)
             if (p.id.isBlank()) return@mapNotNull null
-            val cached = if (p.downloadUrl.startsWith("https://")) {
+            val cached = if (CloudStorageHelper.isRemoteUrl(p.downloadUrl)) {
                 storage.ensureLocalCache(p.downloadUrl, "photos", "iss_${doc.id}_${p.id}", "jpg") ?: ""
             } else ""
             p.copy(filePath = cached)

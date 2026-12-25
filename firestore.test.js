@@ -523,3 +523,40 @@ test('app_config/media allows admin write and active user read only', async () =
   await assertFails(vDb.collection('app_config').get());
   await assertFails(vDb.collection('app_config').doc('media').delete());
 });
+
+test('media_assets and chunks allow active user upload/read and protect ownership', async () => {
+  const aDb = adminCtx().firestore();
+  const vDb = vendorACtx().firestore();
+  const uDb = testEnv.unauthenticatedContext().firestore();
+
+  const assetMeta = {
+    ownerUid: 'vendor-a-uid',
+    entityType: 'blueprint',
+    mimeType: 'image/jpeg',
+    fileName: 'denah_hall_a.jpg',
+    chunkCount: 2,
+    totalBytes: 350000,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  // Unauth rejected
+  await assertFails(uDb.collection('media_assets').doc('asset-1').get());
+  // Vendor cannot spoof ownerUid
+  await assertFails(vDb.collection('media_assets').doc('asset-bad').set({ ...assetMeta, ownerUid: 'someone-else' }));
+  // Vendor creates own asset + chunks
+  await assertSucceeds(vDb.collection('media_assets').doc('asset-1').set(assetMeta));
+  await assertSucceeds(vDb.collection('media_assets').doc('asset-1').collection('chunks').doc('0').set({ index: 0, data: 'AAAA' }));
+  await assertSucceeds(vDb.collection('media_assets').doc('asset-1').collection('chunks').doc('1').set({ index: 1, data: 'BBBB' }));
+  // Oversized chunk rejected
+  await assertFails(vDb.collection('media_assets').doc('asset-1').collection('chunks').doc('2').set({ index: 2, data: 'x'.repeat(500000) }));
+  // Admin can read asset & chunks
+  await assertSucceeds(aDb.collection('media_assets').doc('asset-1').get());
+  await assertSucceeds(aDb.collection('media_assets').doc('asset-1').collection('chunks').get());
+  // Vendor cannot list all media_assets
+  await assertFails(vDb.collection('media_assets').get());
+  // Owner can delete own chunk and asset
+  await assertSucceeds(vDb.collection('media_assets').doc('asset-1').collection('chunks').doc('0').delete());
+  await assertSucceeds(vDb.collection('media_assets').doc('asset-1').delete());
+});
+

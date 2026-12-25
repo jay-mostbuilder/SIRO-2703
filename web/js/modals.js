@@ -10,6 +10,7 @@ import {
   ISSUE_STATUSES,
   DEFAULT_WORK_ACTIVITIES
 } from './utils.js';
+import { getCachedMediaUrl, hydrateMediaImages } from './db.js';
 
 const modalRoot = () => document.getElementById('modal-root');
 
@@ -168,7 +169,7 @@ export function openIssueModal({ existing, marker, sheetId, defaultVendor, locke
     <div class="field"><label>Deskripsi</label><textarea id="f-desc" class="textarea">${escapeHtml(existing?.description || '')}</textarea></div>
     <div class="field"><label>Solusi / Tindak Lanjut</label><textarea id="f-sol" class="textarea">${escapeHtml(existing?.solution || '')}</textarea></div>
     <div class="field">
-      <label>Foto Bukti (tersinkronisasi ke Android via Cloudinary)</label>
+      <label>Foto Bukti (tersinkronisasi otomatis gratis APK ↔ Web)</label>
       <input id="f-photo" class="input" type="file" accept="image/*" multiple />
       <div id="issue-photo-list" class="photo-thumb-row"></div>
     </div>
@@ -184,9 +185,10 @@ export function openIssueModal({ existing, marker, sheetId, defaultVendor, locke
         const box = root.querySelector('#issue-photo-list');
         box.innerHTML = photos.map((p, idx) => `
           <div style="position:relative">
-            <img class="photo-thumb" src="${safeUrl(p.url)}" alt="Foto ${idx + 1}" />
+            <img class="photo-thumb" src="${safeUrl(getCachedMediaUrl(p.url))}" data-media-ref="${escapeHtml(p.url)}" alt="Foto ${idx + 1}" />
             <button type="button" data-rm="${idx}" style="position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;border:none;background:#BE123C;color:#fff;cursor:pointer;font-size:12px">&times;</button>
           </div>`).join('');
+        hydrateMediaImages(box);
         box.querySelectorAll('[data-rm]').forEach((btn) => {
           btn.addEventListener('click', () => {
             photos.splice(Number(btn.dataset.rm), 1);
@@ -204,7 +206,7 @@ export function openIssueModal({ existing, marker, sheetId, defaultVendor, locke
             photos.push(uploaded);
             renderThumbs();
           } catch (err) {
-            alert(`Upload foto gagal: ${err?.message || 'atur Cloudinary di menu Admin'}`);
+            alert(`Upload foto gagal: ${err?.message || 'Coba ulangi beberapa saat lagi.'}`);
           }
         }
         e.target.value = '';
@@ -317,7 +319,7 @@ export function openActivityModal({ existing, date, projectName, lockedVendor, o
     <div class="field"><label>Deskripsi</label><textarea id="f-desc" class="textarea">${escapeHtml(existing?.description || '')}</textarea></div>
     <div class="field"><label>Blocker / Kendala</label><input id="f-blocker" class="input" value="${escapeHtml(existing?.blockers || '')}" /></div>
     <div class="field">
-      <label>Foto Dokumentasi (sync Android ↔ Web)</label>
+      <label>Foto Dokumentasi (tersinkronisasi otomatis gratis APK ↔ Web)</label>
       <input id="f-photo" class="input" type="file" accept="image/*" multiple />
       <div id="act-photo-list" class="photo-thumb-row"></div>
     </div>`,
@@ -328,9 +330,10 @@ export function openActivityModal({ existing, date, projectName, lockedVendor, o
         const box = root.querySelector('#act-photo-list');
         box.innerHTML = photos.map((p, idx) => `
           <div style="position:relative">
-            <img class="photo-thumb" src="${safeUrl(p.url)}" alt="Foto ${idx + 1}" />
+            <img class="photo-thumb" src="${safeUrl(getCachedMediaUrl(p.url))}" data-media-ref="${escapeHtml(p.url)}" alt="Foto ${idx + 1}" />
             <button type="button" data-rm="${idx}" style="position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;border:none;background:#BE123C;color:#fff;cursor:pointer;font-size:12px">&times;</button>
           </div>`).join('');
+        hydrateMediaImages(box);
         box.querySelectorAll('[data-rm]').forEach((btn) => {
           btn.addEventListener('click', () => {
             photos.splice(Number(btn.dataset.rm), 1);
@@ -348,7 +351,7 @@ export function openActivityModal({ existing, date, projectName, lockedVendor, o
             photos.push(uploaded);
             renderThumbs();
           } catch (err) {
-            alert(`Upload foto gagal: ${err?.message || 'atur Cloudinary di menu Admin'}`);
+            alert(`Upload foto gagal: ${err?.message || 'Coba ulangi beberapa saat lagi.'}`);
           }
         }
         e.target.value = '';
