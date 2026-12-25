@@ -1,6 +1,6 @@
 // SIRO-2703 Firebase Web Configuration
 // Shares the exact same Firebase project, named Enterprise Firestore database,
-// Firebase Authentication, and Firebase Storage bucket as the Android APK.
+// and Firebase Authentication as the Android APK (media uploads use free Cloudinary).
 export const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyB4zMamrkQqMU43NNcotRrdYRaiuVrMCjg',
   authDomain: 'gen-lang-client-0914395114.firebaseapp.com',
@@ -8,7 +8,7 @@ export const FIREBASE_CONFIG = {
   storageBucket: 'gen-lang-client-0914395114.firebasestorage.app',
   messagingSenderId: '285273730611',
   // Optional: isi dengan Web App ID dari Firebase Console > Project Settings > Your apps (Web)
-  // jika ingin menggunakan Firebase Analytics. Auth/Firestore/Storage berjalan tanpa appId ini.
+  // jika ingin menggunakan Firebase Analytics. Auth & Firestore berjalan tanpa appId ini.
   appId: '1:285273730611:web:siro2703pwa'
 };
 
