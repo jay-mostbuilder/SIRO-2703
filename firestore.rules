@@ -163,7 +163,7 @@ service cloud.firestore {
 
     function isValidSubkonActivity(data) {
       return data.keys().hasAll(['submittedByUid', 'vendorName', 'projectName', 'date', 'shift', 'zone', 'category', 'activityTitle', 'description', 'manpowerCount', 'progressPercent', 'targetOutput', 'actualOutput', 'status', 'permitNumber', 'blockers', 'reportedBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['submittedByUid', 'vendorName', 'projectName', 'date', 'shift', 'zone', 'category', 'activityTitle', 'description', 'manpowerCount', 'progressPercent', 'targetOutput', 'actualOutput', 'status', 'permitNumber', 'blockers', 'reportedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['submittedByUid', 'vendorName', 'projectName', 'date', 'shift', 'zone', 'category', 'activityTitle', 'description', 'manpowerCount', 'progressPercent', 'targetOutput', 'actualOutput', 'status', 'permitNumber', 'blockers', 'reportedBy', 'photos', 'createdAt', 'updatedAt'])
         && isNonEmptyStr(data.submittedByUid, 128)
         && isNonEmptyStr(data.vendorName, 120)
         && isBoundedStr(data.projectName, 120)
@@ -181,6 +181,67 @@ service cloud.firestore {
         && isBoundedStr(data.permitNumber, 80)
         && isBoundedStr(data.blockers, 1000)
         && isNonEmptyStr(data.reportedBy, 120)
+        && (!('photos' in data) || (data.photos is list && data.photos.size() <= 30))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['submittedByUid', 'name', 'activeSheetId', 'sheets', 'statuses', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['submittedByUid', 'name', 'activeSheetId', 'sheets', 'statuses', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.submittedByUid, 128)
+        && isNonEmptyStr(data.name, 160)
+        && isBoundedStr(data.activeSheetId, 128)
+        && data.sheets is list && data.sheets.size() >= 1 && data.sheets.size() <= 50
+        && data.statuses is list && data.statuses.size() >= 1 && data.statuses.size() <= 40
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDailyReport(data) {
+      return data.keys().hasAll(['submittedByUid', 'vendorName', 'projectId', 'date', 'zone', 'workerCount', 'manpower', 'safety', 'activities', 'issuesNote', 'notes', 'status', 'supervisorComment', 'markings', 'photos', 'auditLog', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['submittedByUid', 'vendorName', 'projectId', 'date', 'zone', 'workerCount', 'manpower', 'safety', 'activities', 'issuesNote', 'notes', 'status', 'supervisorComment', 'markings', 'photos', 'auditLog', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.submittedByUid, 128)
+        && isBoundedStr(data.vendorName, 120)
+        && isNonEmptyStr(data.projectId, 128)
+        && isValidDate(data.date)
+        && isNonEmptyStr(data.zone, 160)
+        && isBoundedStr(data.workerCount, 40)
+        && isBoundedStr(data.manpower, 300)
+        && isBoundedStr(data.safety, 300)
+        && data.activities is list && data.activities.size() <= 100
+        && isBoundedStr(data.issuesNote, 2000)
+        && isBoundedStr(data.notes, 3000)
+        && data.status in ['Draft', 'Submitted', 'Approved', 'Revision Requested']
+        && isBoundedStr(data.supervisorComment, 1000)
+        && data.markings is list && data.markings.size() <= 1500
+        && data.photos is list && data.photos.size() <= 50
+        && data.auditLog is list && data.auditLog.size() <= 200
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidIssue(data) {
+      return data.keys().hasAll(['submittedByUid', 'vendorName', 'code', 'projectId', 'sheetId', 'date', 'title', 'area', 'reportedBy', 'category', 'severity', 'status', 'description', 'solution', 'notes', 'photos', 'history', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['submittedByUid', 'vendorName', 'code', 'projectId', 'sheetId', 'date', 'title', 'area', 'reportedBy', 'category', 'severity', 'status', 'description', 'solution', 'notes', 'marker', 'photos', 'history', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.submittedByUid, 128)
+        && isBoundedStr(data.vendorName, 120)
+        && isNonEmptyStr(data.code, 40)
+        && isNonEmptyStr(data.projectId, 128)
+        && isBoundedStr(data.sheetId, 128)
+        && isValidDate(data.date)
+        && isNonEmptyStr(data.title, 200)
+        && isBoundedStr(data.area, 160)
+        && isBoundedStr(data.reportedBy, 120)
+        && isBoundedStr(data.category, 100)
+        && data.severity in ['Low', 'Medium', 'High', 'Critical']
+        && data.status in ['Open', 'In Progress', 'Resolved', 'Closed']
+        && isBoundedStr(data.description, 2000)
+        && isBoundedStr(data.solution, 2000)
+        && isBoundedStr(data.notes, 1000)
+        && (!('marker' in data) || data.marker == null || (data.marker is map && data.marker.x is number && data.marker.y is number))
+        && data.photos is list && data.photos.size() <= 50
+        && data.history is list && data.history.size() <= 200
         && isValidTimestamp(data.createdAt)
         && isValidTimestamp(data.updatedAt);
     }
@@ -314,7 +375,7 @@ service cloud.firestore {
         && request.resource.data.submittedByUid == resource.data.submittedByUid
         && (isAdmin() || request.resource.data.vendorName == resource.data.vendorName)
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['vendorName', 'projectName', 'date', 'shift', 'zone', 'category', 'activityTitle', 'description', 'manpowerCount', 'progressPercent', 'targetOutput', 'actualOutput', 'status', 'permitNumber', 'blockers', 'reportedBy', 'updatedAt']);
+          .hasOnly(['vendorName', 'projectName', 'date', 'shift', 'zone', 'category', 'activityTitle', 'description', 'manpowerCount', 'progressPercent', 'targetOutput', 'actualOutput', 'status', 'permitNumber', 'blockers', 'reportedBy', 'photos', 'updatedAt']);
 
       allow delete: if isValidId(actId) && (
         isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
@@ -348,6 +409,106 @@ service cloud.firestore {
       allow delete: if isValidId(logId) && (
         isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
       );
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isActiveAuthorizedUser();
+      allow list: if isActiveAuthorizedUser();
+
+      allow create: if isAdmin()
+        && isValidId(projectId)
+        && isValidProject(request.resource.data)
+        && request.resource.data.submittedByUid == request.auth.uid;
+
+      allow update: if isActiveAuthorizedUser()
+        && isValidId(projectId)
+        && isValidProject(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.submittedByUid == resource.data.submittedByUid
+        && (
+          isAdmin() ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sheets', 'activeSheetId', 'updatedAt'])
+        );
+
+      allow delete: if isAdmin() && isValidId(projectId);
+    }
+
+    match /daily_reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid
+      );
+
+      allow create: if isActiveAuthorizedUser()
+        && isValidId(reportId)
+        && isValidDailyReport(request.resource.data)
+        && request.resource.data.submittedByUid == request.auth.uid
+        && hasLockedVendorMatch(request.resource.data);
+
+      allow update: if isActiveAuthorizedUser()
+        && isValidId(reportId)
+        && (isAdmin() || resource.data.submittedByUid == request.auth.uid)
+        && isValidDailyReport(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.submittedByUid == resource.data.submittedByUid
+        && (isAdmin() || request.resource.data.vendorName == resource.data.vendorName)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['vendorName', 'projectId', 'date', 'zone', 'workerCount', 'manpower', 'safety', 'activities', 'issuesNote', 'notes', 'status', 'supervisorComment', 'markings', 'photos', 'auditLog', 'updatedAt']);
+
+      allow delete: if isValidId(reportId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+    }
+
+    match /issues/{issueId} {
+      allow get: if isValidId(issueId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid
+      );
+
+      allow create: if isActiveAuthorizedUser()
+        && isValidId(issueId)
+        && isValidIssue(request.resource.data)
+        && request.resource.data.submittedByUid == request.auth.uid
+        && hasLockedVendorMatch(request.resource.data);
+
+      allow update: if isActiveAuthorizedUser()
+        && isValidId(issueId)
+        && (isAdmin() || resource.data.submittedByUid == request.auth.uid)
+        && isValidIssue(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.submittedByUid == resource.data.submittedByUid
+        && (isAdmin() || request.resource.data.vendorName == resource.data.vendorName)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['vendorName', 'code', 'projectId', 'sheetId', 'date', 'title', 'area', 'reportedBy', 'category', 'severity', 'status', 'description', 'solution', 'notes', 'marker', 'photos', 'history', 'updatedAt']);
+
+      allow delete: if isValidId(issueId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+    }
+
+    match /app_config/{configId} {
+      allow get: if configId == 'media' && isActiveAuthorizedUser();
+      allow list: if isAdmin();
+
+      allow create, update: if configId == 'media'
+        && isAdmin()
+        && request.resource.data.keys().hasAll(['provider', 'cloudName', 'uploadPreset', 'folder', 'updatedByUid', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['provider', 'cloudName', 'uploadPreset', 'folder', 'updatedByUid', 'updatedAt'])
+        && request.resource.data.provider == 'cloudinary'
+        && request.resource.data.cloudName is string
+        && request.resource.data.cloudName.matches('^[a-zA-Z0-9_\\-]{2,80}$')
+        && request.resource.data.uploadPreset is string
+        && request.resource.data.uploadPreset.matches('^[a-zA-Z0-9_\\-]{2,80}$')
+        && isBoundedStr(request.resource.data.folder, 100)
+        && request.resource.data.updatedByUid == request.auth.uid
+        && isValidTimestamp(request.resource.data.updatedAt);
+
+      allow delete: if configId == 'media' && isAdmin();
     }
 
     // Default deny everything else

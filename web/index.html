@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0F172A" />
+  <meta name="description" content="SIRO-2703 — Manajemen laporan proyek Data Center, denah blueprint, foto lapangan, absensi, activity, material gudang, dan issue tersinkronisasi real-time." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SIRO-2703" />
+  <title>SIRO-2703</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="install-banner" class="install-banner hidden">
+    <span>Pasang <strong>SIRO-2703</strong> ke layar utama untuk akses cepat seperti aplikasi.</span>
+    <div class="row-gap">
+      <button id="btn-install-pwa" class="btn btn-primary btn-sm" type="button">Install App</button>
+      <button id="btn-dismiss-install" class="icon-btn" type="button" aria-label="Tutup">&times;</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <div class="auth-screen">
+      <div class="auth-card">
+        <img src="./icons/icon-192.png" alt="Logo SIRO-2703" class="auth-logo" />
+        <div class="spinner"></div>
+        <h1 class="auth-title">SIRO-2703</h1>
+        <p class="auth-sub">Menyiapkan koneksi cloud Firebase…</p>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>

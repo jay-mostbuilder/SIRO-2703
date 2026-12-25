@@ -252,11 +252,42 @@ class SiroRepository(
         }
     }
 
-    suspend fun saveProject(project: Project) = db.projectDao().upsert(project.toEntity())
-    suspend fun saveReport(report: DailyReport) = db.reportDao().upsert(report.toEntity())
-    suspend fun deleteReport(reportId: String) = db.reportDao().deleteById(reportId)
-    suspend fun saveIssue(issue: IssueItem) = db.issueDao().upsert(issue.toEntity())
-    suspend fun deleteIssue(issueId: String) = db.issueDao().deleteById(issueId)
+    // Optional cloud sync hooks wired by MainActivity when authenticated
+    var onProjectSaved: ((Project) -> Unit)? = null
+    var onReportSaved: ((DailyReport) -> Unit)? = null
+    var onReportDeleted: ((String) -> Unit)? = null
+    var onIssueSaved: ((IssueItem) -> Unit)? = null
+    var onIssueDeleted: ((String) -> Unit)? = null
+
+    suspend fun saveProjectLocalOnly(project: Project) = db.projectDao().upsert(project.toEntity())
+    suspend fun saveReportLocalOnly(report: DailyReport) = db.reportDao().upsert(report.toEntity())
+    suspend fun saveIssueLocalOnly(issue: IssueItem) = db.issueDao().upsert(issue.toEntity())
+
+    suspend fun saveProject(project: Project) {
+        db.projectDao().upsert(project.toEntity())
+        onProjectSaved?.invoke(project)
+    }
+
+    suspend fun saveReport(report: DailyReport) {
+        db.reportDao().upsert(report.toEntity())
+        onReportSaved?.invoke(report)
+    }
+
+    suspend fun deleteReport(reportId: String) {
+        db.reportDao().deleteById(reportId)
+        onReportDeleted?.invoke(reportId)
+    }
+
+    suspend fun saveIssue(issue: IssueItem) {
+        db.issueDao().upsert(issue.toEntity())
+        onIssueSaved?.invoke(issue)
+    }
+
+    suspend fun deleteIssue(issueId: String) {
+        db.issueDao().deleteById(issueId)
+        onIssueDeleted?.invoke(issueId)
+    }
+
     suspend fun saveSettings(settings: AppSettings) = db.settingsDao().upsert(settings.toEntity())
     suspend fun getSettings(): AppSettings = db.settingsDao().get()?.toDomain() ?: AppSettings()
     suspend fun saveAttendance(item: SubkonAttendance) = db.attendanceDao().upsert(item.toEntity())

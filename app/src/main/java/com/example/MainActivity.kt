@@ -101,6 +101,7 @@ import com.example.ui.components.PdfPagePickerDialog
 import com.example.ui.components.PinAuthDialog
 import com.example.ui.components.PrintPreviewFullScreenDialog
 import com.example.ui.screens.AdminScreen
+import com.example.ui.screens.CloudinarySettingsCard
 import com.example.ui.screens.CloudLoadingScreen
 import com.example.ui.screens.CloudLoginScreen
 import com.example.ui.screens.DashboardScreen
@@ -205,7 +206,7 @@ private fun SiroAppRoot(
             return
         }
         is CloudAuthState.Authorized -> {
-            // Wire RBAC lock & Firestore sync hooks on authorized session
+            // Wire RBAC lock & Firestore + Storage sync hooks on authorized session
             LaunchedEffect(authState.uid, authState.role, authState.vendorName, cloudState.materialLogs) {
                 vm.cloudIsAdmin = authState.isAdmin
                 vm.cloudLockedVendor = if (authState.isVendor) authState.vendorName else ""
@@ -218,6 +219,92 @@ private fun SiroAppRoot(
                 }
                 vm.onDeleteActivityFromCloud = { id -> cloudVm.deleteActivityFromCloud(id) }
                 vm.cloudMaterialsProvider = { cloudState.materialLogs }
+                vm.attachCloudProjectSyncHooks(
+                    onProjectSaved = { proj ->
+                        cloudVm.syncProjectToCloud(
+                            project = proj,
+                            onSynced = { synced -> vm.applyRemoteProject(synced) },
+                            onError = { err -> vm.showToast(err) }
+                        )
+                    },
+                    onReportSaved = { rep ->
+                        cloudVm.syncDailyReportToCloud(
+                            report = rep,
+                            onSynced = { synced -> vm.applyRemoteReport(synced) },
+                            onError = { err -> vm.showToast(err) }
+                        )
+                    },
+                    onReportDeleted = { id -> cloudVm.deleteDailyReportFromCloud(id) },
+                    onIssueSaved = { iss ->
+                        cloudVm.syncIssueToCloud(
+                            issue = iss,
+                            onSynced = { synced -> vm.applyRemoteIssue(synced) },
+                            onError = { err -> vm.showToast(err) }
+                        )
+                    },
+                    onIssueDeleted = { id -> cloudVm.deleteIssueFromCloud(id) }
+                )
+            }
+            // Merge incoming remote projects/blueprints into Room without echoing back
+            LaunchedEffect(cloudState.cloudProjects) {
+                cloudState.cloudProjects.forEach { doc ->
+                    val domain = cloudVm.convertCloudProject(doc) ?: return@forEach
+                    val existing = rawState.projects.firstOrNull { it.id == domain.id }
+                    val mergedSheets = domain.sheets.map { s ->
+                        val localSheet = existing?.sheets?.firstOrNull { it.id == s.id }
+                        if (s.blueprintPath.isBlank() && localSheet?.blueprintPath?.isNotBlank() == true) {
+                            s.copy(blueprintPath = localSheet.blueprintPath)
+                        } else s
+                    }
+                    vm.applyRemoteProject(domain.copy(sheets = mergedSheets))
+                }
+            }
+            // Merge incoming remote daily reports (markings + photos) into Room
+            LaunchedEffect(cloudState.cloudDailyReports) {
+                cloudState.cloudDailyReports.forEach { doc ->
+                    val domain = cloudVm.convertCloudReport(doc) ?: return@forEach
+                    val existing = rawState.reports.firstOrNull { it.id == domain.id }
+                    val mergedPhotos = domain.photos.map { p ->
+                        val localP = existing?.photos?.firstOrNull { it.id == p.id }
+                        if (p.filePath.isBlank() && localP?.filePath?.isNotBlank() == true) {
+                            p.copy(filePath = localP.filePath)
+                        } else p
+                    }
+                    vm.applyRemoteReport(domain.copy(photos = mergedPhotos))
+                }
+            }
+            // Merge incoming remote issues (marker + photos) into Room
+            LaunchedEffect(cloudState.cloudIssues) {
+                cloudState.cloudIssues.forEach { doc ->
+                    val domain = cloudVm.convertCloudIssue(doc) ?: return@forEach
+                    val existing = rawState.issues.firstOrNull { it.id == domain.id }
+                    val mergedPhotos = domain.photos.map { p ->
+                        val localP = existing?.photos?.firstOrNull { it.id == p.id }
+                        if (p.filePath.isBlank() && localP?.filePath?.isNotBlank() == true) {
+                            p.copy(filePath = localP.filePath)
+                        } else p
+                    }
+                    vm.applyRemoteIssue(domain.copy(photos = mergedPhotos))
+                }
+            }
+            // Cache remote activity photos synced from Web PWA
+            LaunchedEffect(cloudState.cloudActivities) {
+                cloudState.cloudActivities.forEach { doc ->
+                    if (doc.photos.isEmpty()) return@forEach
+                    val remote = cloudVm.mapCloudPhotos(doc.photos)
+                    val localPhotos = rawState.activities.firstOrNull { it.id == doc.id }?.photos.orEmpty()
+                    val merged = remote.map { rp ->
+                        val localMatch = localPhotos.firstOrNull { it.id == rp.id }
+                        if (localMatch != null && localMatch.filePath.isNotBlank()) {
+                            rp.copy(filePath = localMatch.filePath)
+                        } else {
+                            cloudVm.cacheRemotePhoto(rp, "act_${doc.id}_${rp.id}")
+                        }
+                    }
+                    if (merged != localPhotos) {
+                        vm.applyRemoteActivityPhotos(doc.id, merged)
+                    }
+                }
             }
         }
     }
@@ -248,6 +335,16 @@ private fun SiroAppRoot(
             )
         }
         val projectedAct = cloudState.cloudActivities.map { c ->
+            val remotePhotos = cloudVm.mapCloudPhotos(c.photos)
+            val localPhotos = localPhotoMap[c.id].orEmpty()
+            val mergedPhotos = if (remotePhotos.isNotEmpty()) {
+                remotePhotos.map { rp ->
+                    val localMatch = localPhotos.firstOrNull { it.id == rp.id }
+                    if (localMatch != null && localMatch.filePath.isNotBlank()) {
+                        rp.copy(filePath = localMatch.filePath)
+                    } else rp
+                }
+            } else localPhotos
             SubkonActivity(
                 id = c.id,
                 projectId = activeProjectId,
@@ -266,7 +363,7 @@ private fun SiroAppRoot(
                 status = c.status,
                 permitNumber = c.permitNumber,
                 blockers = c.blockers,
-                photos = localPhotoMap[c.id].orEmpty(),
+                photos = mergedPhotos,
                 reportedBy = c.reportedBy,
                 createdAt = c.createdAt?.toDate()?.time ?: System.currentTimeMillis()
             )
@@ -643,23 +740,33 @@ private fun SiroAppRoot(
                             onSetupPin = vm::openAdminPinSetup,
                             cloudAdminContent = if (authorized.isAdmin) {
                                 {
-                                    VendorAccountsCard(
-                                        accounts = cloudState.authorizedUsers,
-                                        onAddAccount = { cloudVm.openVendorAccountDialog(null) },
-                                        onEditAccount = { acc -> cloudVm.openVendorAccountDialog(acc) },
-                                        onToggleActive = { acc, active ->
-                                            cloudVm.toggleVendorActive(acc, active) { vm.showToast(it) }
-                                        },
-                                        onDeleteAccount = { acc ->
-                                            vm.showConfirmDialog(
-                                                title = "Hapus Akun Vendor?",
-                                                message = "Hapus otorisasi untuk \"${acc.email}\" (${acc.vendorName})?",
-                                                onConfirm = {
-                                                    cloudVm.deleteVendorAccount(acc) { vm.showToast(it) }
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        CloudinarySettingsCard(
+                                            config = cloudState.mediaConfig,
+                                            onSave = { cName, preset, folder ->
+                                                cloudVm.saveMediaConfig(cName, preset, folder) { msg ->
+                                                    vm.showToast(msg)
                                                 }
-                                            )
-                                        }
-                                    )
+                                            }
+                                        )
+                                        VendorAccountsCard(
+                                            accounts = cloudState.authorizedUsers,
+                                            onAddAccount = { cloudVm.openVendorAccountDialog(null) },
+                                            onEditAccount = { acc -> cloudVm.openVendorAccountDialog(acc) },
+                                            onToggleActive = { acc, active ->
+                                                cloudVm.toggleVendorActive(acc, active) { vm.showToast(it) }
+                                            },
+                                            onDeleteAccount = { acc ->
+                                                vm.showConfirmDialog(
+                                                    title = "Hapus Akun Vendor?",
+                                                    message = "Hapus otorisasi untuk \"${acc.email}\" (${acc.vendorName})?",
+                                                    onConfirm = {
+                                                        cloudVm.deleteVendorAccount(acc) { vm.showToast(it) }
+                                                    }
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
                             } else null
                         )

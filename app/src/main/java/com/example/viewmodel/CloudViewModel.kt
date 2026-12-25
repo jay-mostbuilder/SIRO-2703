@@ -5,6 +5,10 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.DailyReport
+import com.example.data.IssueItem
+import com.example.data.PhotoEvidence
+import com.example.data.Project
 import com.example.data.SubkonActivity
 import com.example.data.SubkonAttendance
 import com.example.firebase.AuthorizedUserDoc
@@ -14,8 +18,13 @@ import com.example.firebase.CLOUD_ROLE_VENDOR
 import com.example.firebase.CloudActivityDoc
 import com.example.firebase.CloudAttendanceDoc
 import com.example.firebase.CloudAuthState
+import com.example.firebase.CloudDailyReportDoc
+import com.example.firebase.CloudIssueDoc
+import com.example.firebase.CloudProjectDoc
+import com.example.firebase.CloudProjectSync
 import com.example.firebase.CloudRepository
 import com.example.firebase.MaterialLogDoc
+import com.example.firebase.MediaStorageConfig
 import com.example.firebase.VendorDailyReportDoc
 import com.example.firebase.attemptSilentGoogleSignIn
 import com.example.firebase.signInWithGoogleInteractive
@@ -38,6 +47,10 @@ data class CloudUiState(
     val cloudAttendances: List<CloudAttendanceDoc> = emptyList(),
     val cloudActivities: List<CloudActivityDoc> = emptyList(),
     val materialLogs: List<MaterialLogDoc> = emptyList(),
+    val cloudProjects: List<CloudProjectDoc> = emptyList(),
+    val cloudDailyReports: List<CloudDailyReportDoc> = emptyList(),
+    val cloudIssues: List<CloudIssueDoc> = emptyList(),
+    val mediaConfig: MediaStorageConfig = MediaStorageConfig(),
     val showVendorAccountDialog: Boolean = false,
     val editingVendorAccount: AuthorizedUserDoc? = null,
     val editingMaterialLog: MaterialLogDoc? = null,
@@ -69,6 +82,7 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repoResult = runCatching { CloudRepository(application) }
     private val repo: CloudRepository? = repoResult.getOrNull()
+    private val projectSync: CloudProjectSync? = runCatching { CloudProjectSync(application) }.getOrNull()
     private val auth: FirebaseAuth? = runCatching { FirebaseAuth.getInstance() }.getOrNull()
 
     private val _state = MutableStateFlow(CloudUiState())
@@ -275,6 +289,29 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(materialLogs = list) }
             }
         }
+        val activeProjectSync = projectSync
+        if (activeProjectSync != null) {
+            jobs += viewModelScope.launch {
+                activeProjectSync.observeProjects().collect { list ->
+                    _state.update { it.copy(cloudProjects = list) }
+                }
+            }
+            jobs += viewModelScope.launch {
+                activeProjectSync.observeDailyReports(user.isAdmin, user.uid).collect { list ->
+                    _state.update { it.copy(cloudDailyReports = list) }
+                }
+            }
+            jobs += viewModelScope.launch {
+                activeProjectSync.observeIssues(user.isAdmin, user.uid).collect { list ->
+                    _state.update { it.copy(cloudIssues = list) }
+                }
+            }
+            jobs += viewModelScope.launch {
+                activeProjectSync.storage.observeMediaConfig().collect { cfg ->
+                    _state.update { it.copy(mediaConfig = cfg) }
+                }
+            }
+        }
         dataJobs = jobs
     }
 
@@ -459,14 +496,122 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
             reportedBy = act.reportedBy.ifBlank { lockedVendor }
         )
         viewModelScope.launch {
-            activeRepo.saveActivity(doc, isExisting).onFailure {
-                onError("Sinkronisasi activity gagal: ${it.message}")
-            }
+            activeRepo.saveActivity(doc, isExisting)
+                .onSuccess {
+                    projectSync?.updateActivityPhotosInCloud(act.id, act.photos)
+                }
+                .onFailure {
+                    onError("Sinkronisasi activity gagal: ${it.message}")
+                }
         }
     }
 
     fun deleteActivityFromCloud(id: String) {
         val activeRepo = repo ?: return
         viewModelScope.launch { activeRepo.deleteActivity(id) }
+    }
+
+    // =========================================================================
+    // CLOUD SYNC HELPERS FOR PROJECTS, BLUEPRINTS, REPORTS, ISSUES & PHOTOS
+    // =========================================================================
+    fun syncProjectToCloud(
+        project: Project,
+        onSynced: (Project) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val sync = projectSync ?: return
+        val authUser = _state.value.currentAuth ?: return
+        viewModelScope.launch {
+            sync.saveProject(project, authUser.isAdmin)
+                .onSuccess { onSynced(it) }
+                .onFailure { onError("Sinkronisasi proyek/denah gagal: ${it.message}") }
+        }
+    }
+
+    suspend fun convertCloudProject(doc: CloudProjectDoc): Project? {
+        val sync = projectSync ?: return null
+        return runCatching { sync.toDomainProject(doc) }.getOrNull()
+    }
+
+    fun syncDailyReportToCloud(
+        report: DailyReport,
+        onSynced: (DailyReport) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val sync = projectSync ?: return
+        val authUser = _state.value.currentAuth ?: return
+        val lockedVendor = if (authUser.isVendor) authUser.vendorName else report.vendor
+        viewModelScope.launch {
+            sync.saveDailyReport(report, lockedVendor)
+                .onSuccess { onSynced(it) }
+                .onFailure { onError("Sinkronisasi report gagal: ${it.message}") }
+        }
+    }
+
+    fun deleteDailyReportFromCloud(id: String) {
+        val sync = projectSync ?: return
+        viewModelScope.launch { sync.deleteDailyReport(id) }
+    }
+
+    suspend fun convertCloudReport(doc: CloudDailyReportDoc): DailyReport? {
+        val sync = projectSync ?: return null
+        return runCatching { sync.toDomainReport(doc) }.getOrNull()
+    }
+
+    fun syncIssueToCloud(
+        issue: IssueItem,
+        onSynced: (IssueItem) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val sync = projectSync ?: return
+        val authUser = _state.value.currentAuth ?: return
+        val lockedVendor = if (authUser.isVendor) authUser.vendorName else ""
+        viewModelScope.launch {
+            sync.saveIssue(issue, lockedVendor)
+                .onSuccess { onSynced(it) }
+                .onFailure { onError("Sinkronisasi issue gagal: ${it.message}") }
+        }
+    }
+
+    fun deleteIssueFromCloud(id: String) {
+        val sync = projectSync ?: return
+        viewModelScope.launch { sync.deleteIssue(id) }
+    }
+
+    suspend fun convertCloudIssue(doc: CloudIssueDoc): IssueItem? {
+        val sync = projectSync ?: return null
+        return runCatching { sync.toDomainIssue(doc) }.getOrNull()
+    }
+
+    fun mapCloudPhotos(raw: List<Map<String, Any>>): List<PhotoEvidence> {
+        val sync = projectSync ?: return emptyList()
+        return raw.mapNotNull { m ->
+            val p = sync.mapToPhoto(m)
+            if (p.id.isBlank()) null else p
+        }
+    }
+
+    suspend fun cacheRemotePhoto(photo: PhotoEvidence, key: String): PhotoEvidence {
+        val sync = projectSync ?: return photo
+        if (photo.filePath.isNotBlank() || !photo.downloadUrl.startsWith("https://")) return photo
+        val cached = sync.storage.ensureLocalCache(photo.downloadUrl, "photos", key, "jpg")
+        return if (!cached.isNullOrBlank()) photo.copy(filePath = cached) else photo
+    }
+
+    fun saveMediaConfig(
+        cloudName: String,
+        uploadPreset: String,
+        folder: String = "siro2703",
+        onResult: (String) -> Unit
+    ) {
+        val sync = projectSync ?: run {
+            onResult("Firestore belum siap.")
+            return
+        }
+        viewModelScope.launch {
+            sync.storage.saveMediaConfig(cloudName, uploadPreset, folder)
+                .onSuccess { onResult("Konfigurasi Cloudinary tersimpan & aktif untuk APK + Web") }
+                .onFailure { onResult("Gagal menyimpan: ${it.message}") }
+        }
     }
 }

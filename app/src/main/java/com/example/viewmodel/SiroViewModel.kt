@@ -234,6 +234,39 @@ class SiroViewModel(application: Application) : AndroidViewModel(application) {
     var onDeleteActivityFromCloud: ((String) -> Unit)? = null
     var cloudMaterialsProvider: () -> List<MaterialLogDoc> = { emptyList() }
 
+    fun attachCloudProjectSyncHooks(
+        onProjectSaved: (Project) -> Unit,
+        onReportSaved: (DailyReport) -> Unit,
+        onReportDeleted: (String) -> Unit,
+        onIssueSaved: (IssueItem) -> Unit,
+        onIssueDeleted: (String) -> Unit
+    ) {
+        repo.onProjectSaved = onProjectSaved
+        repo.onReportSaved = onReportSaved
+        repo.onReportDeleted = onReportDeleted
+        repo.onIssueSaved = onIssueSaved
+        repo.onIssueDeleted = onIssueDeleted
+    }
+
+    fun applyRemoteProject(project: Project) {
+        viewModelScope.launch { repo.saveProjectLocalOnly(project) }
+    }
+
+    fun applyRemoteReport(report: DailyReport) {
+        viewModelScope.launch { repo.saveReportLocalOnly(report) }
+    }
+
+    fun applyRemoteIssue(issue: IssueItem) {
+        viewModelScope.launch { repo.saveIssueLocalOnly(issue) }
+    }
+
+    fun applyRemoteActivityPhotos(activityId: String, photos: List<PhotoEvidence>) {
+        viewModelScope.launch {
+            val current = _uiState.value.activities.firstOrNull { it.id == activityId } ?: return@launch
+            repo.saveActivity(current.copy(photos = photos))
+        }
+    }
+
     fun showConfirmDialog(title: String, message: String, onConfirm: () -> Unit) {
         _uiState.update {
             it.copy(confirmDialog = ConfirmDialogState(title, message, onConfirm))

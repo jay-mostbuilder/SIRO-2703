@@ -76,6 +76,7 @@
         "permitNumber": { "type": "string" },
         "blockers": { "type": "string" },
         "reportedBy": { "type": "string" },
+        "photos": { "type": "array", "description": "Optional synced PhotoEvidence items with Firebase Storage download URLs" },
         "createdAt": { "type": "timestamp" },
         "updatedAt": { "type": "timestamp" }
       },
@@ -98,6 +99,69 @@
         "updatedAt": { "type": "timestamp" }
       },
       "required": ["submittedByUid", "vendorName", "projectName", "zone", "date", "materialName", "quantity", "unit", "takenBy", "notes", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "description": "Shared project workspace with multi-sheet blueprints (Storage URLs) and work statuses.",
+      "properties": {
+        "submittedByUid": { "type": "string" },
+        "name": { "type": "string" },
+        "activeSheetId": { "type": "string" },
+        "sheets": { "type": "array" },
+        "statuses": { "type": "array" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["submittedByUid", "name", "activeSheetId", "sheets", "statuses", "createdAt", "updatedAt"]
+    },
+    "DailyReport": {
+      "description": "Cloud-synced trunking daily report with blueprint markings, photos, and audit log.",
+      "properties": {
+        "submittedByUid": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "projectId": { "type": "string" },
+        "date": { "type": "string" },
+        "zone": { "type": "string" },
+        "workerCount": { "type": "string" },
+        "manpower": { "type": "string" },
+        "safety": { "type": "string" },
+        "activities": { "type": "array" },
+        "issuesNote": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["Draft", "Submitted", "Approved", "Revision Requested"] },
+        "supervisorComment": { "type": "string" },
+        "markings": { "type": "array" },
+        "photos": { "type": "array" },
+        "auditLog": { "type": "array" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["submittedByUid", "vendorName", "projectId", "date", "zone", "workerCount", "manpower", "safety", "activities", "issuesNote", "notes", "status", "supervisorComment", "markings", "photos", "auditLog", "createdAt", "updatedAt"]
+    },
+    "Issue": {
+      "description": "Cloud-synced field issue pin with marker coordinates, evidence photos, and history.",
+      "properties": {
+        "submittedByUid": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "code": { "type": "string" },
+        "projectId": { "type": "string" },
+        "sheetId": { "type": "string" },
+        "date": { "type": "string" },
+        "title": { "type": "string" },
+        "area": { "type": "string" },
+        "reportedBy": { "type": "string" },
+        "category": { "type": "string" },
+        "severity": { "type": "string", "enum": ["Low", "Medium", "High", "Critical"] },
+        "status": { "type": "string", "enum": ["Open", "In Progress", "Resolved", "Closed"] },
+        "description": { "type": "string" },
+        "solution": { "type": "string" },
+        "notes": { "type": "string" },
+        "marker": { "type": "object" },
+        "photos": { "type": "array" },
+        "history": { "type": "array" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["submittedByUid", "vendorName", "code", "projectId", "sheetId", "date", "title", "area", "reportedBy", "category", "severity", "status", "description", "solution", "notes", "photos", "history", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -105,6 +169,9 @@
     "/vendor_daily_reports/{reportId}": { "schema": "VendorDailyReport" },
     "/subkon_attendance/{attId}": { "schema": "SubkonAttendance" },
     "/subkon_activities/{actId}": { "schema": "SubkonActivity" },
-    "/material_logs/{logId}": { "schema": "MaterialLog" }
+    "/material_logs/{logId}": { "schema": "MaterialLog" },
+    "/projects/{projectId}": { "schema": "Project" },
+    "/daily_reports/{reportId}": { "schema": "DailyReport" },
+    "/issues/{issueId}": { "schema": "Issue" }
   }
 }

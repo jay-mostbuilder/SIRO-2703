@@ -101,7 +101,9 @@ data class BlueprintSheet(
     val id: String,
     val name: String,
     val blueprintName: String = "Belum ada denah diunggah",
-    val blueprintPath: String = ""
+    val blueprintPath: String = "",
+    val blueprintUrl: String = "",
+    val blueprintStoragePath: String = ""
 )
 
 data class Project(
@@ -141,7 +143,9 @@ data class PhotoEvidence(
     val filePath: String,
     val aspectRatio: Float = 4f / 3f,
     val caption: String = "",
-    val timestamp: String = currentTimeStamp()
+    val timestamp: String = currentTimeStamp(),
+    val downloadUrl: String = "",
+    val storagePath: String = ""
 )
 
 @JsonClass(generateAdapter = true)

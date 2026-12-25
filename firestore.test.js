@@ -356,3 +356,170 @@ test('vendor_daily_reports, subkon_attendance, and subkon_activities enforce RBA
   // Default deny catches unknown collections
   await assertFails(aDb.collection('random_secret_collection').doc('x').get());
 });
+
+test('projects, daily_reports, issues, and activity photos enforce RBAC and validation', async () => {
+  const aDb = adminCtx().firestore();
+  const vDb = vendorACtx().firestore();
+  const oDb = outsiderCtx().firestore();
+
+  // Admin creates shared project with blueprint Storage URL
+  await assertSucceeds(
+    aDb.collection('projects').doc('proj-1').set({
+      submittedByUid: 'admin-uid',
+      name: 'JKT-04 Data Center',
+      activeSheetId: 'sheet-1',
+      sheets: [{
+        id: 'sheet-1',
+        name: 'Sheet 1 - Hall A',
+        blueprintName: 'hall-a.png',
+        blueprintPath: '',
+        blueprintUrl: 'https://firebasestorage.googleapis.com/v0/b/x/o/hall-a.png',
+        blueprintStoragePath: 'siro2703/blueprints/proj-1/sheet-1_hall-a.png',
+      }],
+      statuses: [{ id: 'trunking', label: 'Trunking installed', colorHex: '#22C55E' }],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Vendor A can read shared project and update sheets/activeSheetId, cannot create/delete or rename project
+  await assertSucceeds(vDb.collection('projects').get());
+  await assertFails(
+    vDb.collection('projects').doc('proj-v').set({
+      submittedByUid: 'vendor-a-uid',
+      name: 'Rogue Project',
+      activeSheetId: 's1',
+      sheets: [{ id: 's1', name: 'S1' }],
+      statuses: [{ id: 't', label: 'T', colorHex: '#22C55E' }],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    vDb.collection('projects').doc('proj-1').update({
+      activeSheetId: 'sheet-1',
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(
+    vDb.collection('projects').doc('proj-1').update({
+      name: 'Hijacked Name',
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(vDb.collection('projects').doc('proj-1').delete());
+  await assertFails(oDb.collection('projects').get());
+
+  // Vendor A creates daily_report and issue with locked vendorName
+  await assertSucceeds(
+    vDb.collection('daily_reports').doc('dr-1').set({
+      submittedByUid: 'vendor-a-uid',
+      vendorName: 'PT Alpha MEP',
+      projectId: 'proj-1',
+      date: '2026-12-25',
+      zone: 'Data Hall A1',
+      workerCount: '6',
+      manpower: '1 SPV, 5 Installer',
+      safety: 'Zero Accident',
+      activities: ['Trunking installation'],
+      issuesNote: '',
+      notes: 'Clear progress',
+      status: 'Draft',
+      supervisorComment: '',
+      markings: [{ id: 'm1', sheetId: 'sheet-1', statusId: 'trunking', width: 14, start: { x: 10, y: 20 }, end: { x: 100, y: 20 } }],
+      photos: [{ id: 'p1', url: 'https://firebasestorage.googleapis.com/v0/b/x/o/p1.jpg', storagePath: 'siro2703/photos/vendor-a-uid/report/dr-1_p1.jpg', caption: 'Area A', timestamp: '08:00', aspectRatio: 1.33 }],
+      auditLog: [{ time: '08:00', actor: 'PT Alpha MEP', action: 'Created' }],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Vendor A fails to spoof another vendorName on daily_reports
+  await assertFails(
+    vDb.collection('daily_reports').doc('dr-spoof').set({
+      submittedByUid: 'vendor-a-uid',
+      vendorName: 'PT Fake Corp',
+      projectId: 'proj-1',
+      date: '2026-12-25',
+      zone: 'Data Hall A1',
+      workerCount: '1',
+      manpower: '',
+      safety: '',
+      activities: [],
+      issuesNote: '',
+      notes: '',
+      status: 'Draft',
+      supervisorComment: '',
+      markings: [],
+      photos: [],
+      auditLog: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Vendor A creates issue with marker & photo
+  await assertSucceeds(
+    vDb.collection('issues').doc('iss-1').set({
+      submittedByUid: 'vendor-a-uid',
+      vendorName: 'PT Alpha MEP',
+      code: 'ISS-001',
+      projectId: 'proj-1',
+      sheetId: 'sheet-1',
+      date: '2026-12-25',
+      title: 'Clash pipa HVAC',
+      area: 'Corridor A',
+      reportedBy: 'PT Alpha MEP',
+      category: 'Clash / Obstruction',
+      severity: 'High',
+      status: 'Open',
+      description: 'Bentrok elevasi tray',
+      solution: '',
+      notes: '',
+      marker: { x: 200, y: 300 },
+      photos: [{ id: 'ip1', url: 'https://firebasestorage.googleapis.com/v0/b/x/o/ip1.jpg', storagePath: 'siro2703/photos/vendor-a-uid/issue/iss-1_ip1.jpg', caption: 'Clash', timestamp: '09:15', aspectRatio: 1.33 }],
+      history: [{ time: '09:15', actor: 'PT Alpha MEP', note: 'Issue dibuka' }],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Admin can list all daily_reports and issues; Vendor A cannot list unfiltered
+  await assertSucceeds(aDb.collection('daily_reports').get());
+  await assertSucceeds(aDb.collection('issues').get());
+  await assertFails(vDb.collection('daily_reports').get());
+  await assertFails(vDb.collection('issues').get());
+  await assertSucceeds(vDb.collection('daily_reports').where('submittedByUid', '==', 'vendor-a-uid').get());
+  await assertSucceeds(vDb.collection('issues').where('submittedByUid', '==', 'vendor-a-uid').get());
+});
+
+test('app_config/media allows admin write and active user read only', async () => {
+  const aDb = adminCtx().firestore();
+  const vDb = vendorACtx().firestore();
+  const uDb = testEnv.unauthenticatedContext().firestore();
+
+  const validCfg = {
+    provider: 'cloudinary',
+    cloudName: 'demo-cloud-2703',
+    uploadPreset: 'siro_unsigned',
+    folder: 'siro2703',
+    updatedByUid: 'admin-uid',
+    updatedAt: serverTimestamp(),
+  };
+
+  // Vendor & unauth cannot write
+  await assertFails(vDb.collection('app_config').doc('media').set({ ...validCfg, updatedByUid: 'vendor-a-uid' }));
+  await assertFails(uDb.collection('app_config').doc('media').get());
+
+  // Admin can write valid config
+  await assertSucceeds(aDb.collection('app_config').doc('media').set(validCfg));
+
+  // Admin fails with invalid provider or bad cloudName
+  await assertFails(aDb.collection('app_config').doc('media').set({ ...validCfg, provider: 's3' }));
+  await assertFails(aDb.collection('app_config').doc('media').set({ ...validCfg, cloudName: 'bad name!' }));
+
+  // Active vendor can read media config, cannot delete or list all configs
+  await assertSucceeds(vDb.collection('app_config').doc('media').get());
+  await assertFails(vDb.collection('app_config').get());
+  await assertFails(vDb.collection('app_config').doc('media').delete());
+});

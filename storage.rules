@@ -1,0 +1,56 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isVerifiedUser() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email.lower() == 'rajabmulyadi94@gmail.com';
+    }
+
+    function isValidImageOrPdf(maxBytes) {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= maxBytes
+        && (
+          request.resource.contentType.matches('image/.*')
+          || request.resource.contentType == 'application/pdf'
+        );
+    }
+
+    function isValidImage(maxBytes) {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= maxBytes
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Shared project blueprints (max 15 MB image/PDF)
+    match /siro2703/blueprints/{projectId}/{fileName} {
+      allow read: if isVerifiedUser();
+      allow create, update: if isVerifiedUser() && isValidImageOrPdf(15 * 1024 * 1024);
+      allow delete: if isBootstrapAdmin();
+    }
+
+    // User-owned evidence photos (max 8 MB image)
+    match /siro2703/photos/{ownerUid}/{entityType}/{fileName} {
+      allow read: if isVerifiedUser();
+      allow create, update: if isVerifiedUser()
+        && (request.auth.uid == ownerUid || isBootstrapAdmin())
+        && isValidImage(8 * 1024 * 1024);
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == ownerUid || isBootstrapAdmin());
+    }
+
+    // Default deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

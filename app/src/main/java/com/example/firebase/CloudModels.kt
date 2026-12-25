@@ -103,6 +103,7 @@ data class CloudActivityDoc(
     val permitNumber: String = "",
     val blockers: String = "",
     val reportedBy: String = "",
+    val photos: List<Map<String, Any>> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -121,6 +122,69 @@ data class MaterialLogDoc(
     val unit: String = "pcs",
     val takenBy: String = "",
     val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudProjectDoc(
+    @DocumentId val id: String = "",
+    val submittedByUid: String = "",
+    val name: String = "",
+    val activeSheetId: String = "",
+    val sheets: List<Map<String, Any>> = emptyList(),
+    val statuses: List<Map<String, Any>> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudDailyReportDoc(
+    @DocumentId val id: String = "",
+    val submittedByUid: String = "",
+    val vendorName: String = "",
+    val projectId: String = "",
+    val date: String = "",
+    val zone: String = "",
+    val workerCount: String = "",
+    val manpower: String = "",
+    val safety: String = "",
+    val activities: List<String> = emptyList(),
+    val issuesNote: String = "",
+    val notes: String = "",
+    val status: String = "Draft",
+    val supervisorComment: String = "",
+    val markings: List<Map<String, Any>> = emptyList(),
+    val photos: List<Map<String, Any>> = emptyList(),
+    val auditLog: List<Map<String, Any>> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudIssueDoc(
+    @DocumentId val id: String = "",
+    val submittedByUid: String = "",
+    val vendorName: String = "",
+    val code: String = "",
+    val projectId: String = "",
+    val sheetId: String = "",
+    val date: String = "",
+    val title: String = "",
+    val area: String = "",
+    val reportedBy: String = "",
+    val category: String = "Clash / Obstruction",
+    val severity: String = "Medium",
+    val status: String = "Open",
+    val description: String = "",
+    val solution: String = "",
+    val notes: String = "",
+    val marker: Map<String, Any>? = null,
+    val photos: List<Map<String, Any>> = emptyList(),
+    val history: List<Map<String, Any>> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
