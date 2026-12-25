@@ -27,17 +27,24 @@ import { BlueprintEditor, renderPdfPageToPng } from './blueprint.js';
 import { exportSubkonCsv, exportIssuesCsv, printCurrentView } from './export.js';
 import {
   escapeHtml,
-  safeUrl,
   todayIsoDate,
   shiftIsoDate,
-  formatDateId,
+  nowTimeHHMM,
   makeId,
-  DEFAULT_STATUSES,
-  REPORT_STATUSES
+  DEFAULT_STATUSES
 } from './utils.js';
+import { ICONS } from './icons.js';
+import {
+  PRESET_STATUS_COLORS,
+  renderReportsView,
+  renderWorkspaceView,
+  renderAttendanceView,
+  renderActivitiesView,
+  renderMaterialsView,
+  renderAdminView
+} from './views.js';
 import {
   openConfirmModal,
-  openNewProjectModal,
   openAddSheetModal,
   openNewReportModal,
   openIssueModal,
@@ -61,11 +68,18 @@ const state = {
   activities: [],
   materials: [],
   authorizedUsers: [],
-  mediaConfig: { provider: 'firestore' },
   tool: 'line',
   activeStatusId: 'trunking',
   strokeWidth: 14,
   selectedMarkingId: null,
+  issueStatusFilter: '',
+  issueSevFilter: '',
+  attVendorFilter: '',
+  attStatusFilter: '',
+  actVendorFilter: '',
+  actStatusFilter: '',
+  matVendorFilter: '',
+  newStatusColor: PRESET_STATUS_COLORS[0],
   unsubs: [],
   blueprintEditor: null
 };
@@ -78,6 +92,29 @@ function toast(msg) {
   el.classList.remove('hidden');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+}
+
+function openLightbox(mediaRef) {
+  const resolved = getCachedMediaUrl(mediaRef);
+  if (!resolved) {
+    resolveMediaUrl(mediaRef).then((url) => {
+      if (url) showLightboxUrl(url);
+    }).catch(() => {});
+    return;
+  }
+  showLightboxUrl(resolved);
+}
+
+function showLightboxUrl(src) {
+  document.querySelector('.lightbox')?.remove();
+  const overlay = document.createElement('div');
+  overlay.className = 'lightbox';
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = 'Pratinjau Foto';
+  overlay.appendChild(img);
+  overlay.addEventListener('click', () => overlay.remove());
+  document.body.appendChild(overlay);
 }
 
 // Chrome Android Add to Home Screen install prompt
@@ -111,6 +148,12 @@ function activeReport() {
 }
 function lockedVendor() {
   return state.auth.isVendor ? state.auth.vendorName : '';
+}
+function addAudit(rep, action) {
+  const actor = state.auth.isAdmin ? 'Admin' : (state.auth.vendorName || state.auth.displayName || 'User');
+  const next = Array.isArray(rep.auditLog) ? rep.auditLog.slice(-199) : [];
+  next.push({ timestamp: nowTimeHHMM(), actor, action });
+  return next;
 }
 
 function clearListeners() {
@@ -157,22 +200,13 @@ function startListeners(user) {
   }
 }
 
-function statusPillClass(status) {
-  const s = String(status || '').toLowerCase();
-  if (['approved', 'completed', 'hadir', 'resolved', 'closed', 'qc'].includes(s)) return 'pill-green';
-  if (['submitted', 'in progress', 'lembur'].includes(s)) return 'pill-sky';
-  if (['blocked', 'alpha', 'critical', 'high', 'revision requested', 'open'].includes(s)) return 'pill-rose';
-  if (['medium', 'izin', 'sakit'].includes(s)) return 'pill-amber';
-  return 'pill-slate';
-}
-
 function renderAuthScreen(root) {
   if (state.auth.status === 'loading') {
     root.innerHTML = `<div class="auth-screen"><div class="auth-card">
       <img src="./icons/icon-192.png" alt="Logo SIRO-2703" class="auth-logo" />
       <div class="spinner"></div>
       <h1 class="auth-title">SIRO-2703</h1>
-      <p class="auth-sub">Memverifikasi sesi Google & otorisasi Firebase…</p>
+      <p class="auth-sub">Memverifikasi sesi Google &amp; otorisasi Firebase…</p>
     </div></div>`;
     return;
   }
@@ -180,7 +214,7 @@ function renderAuthScreen(root) {
     root.innerHTML = `<div class="auth-screen"><div class="auth-card">
       <img src="./icons/icon-192.png" alt="Logo SIRO-2703" class="auth-logo" />
       <h1 class="auth-title">SIRO-2703</h1>
-      <p class="auth-sub">Web PWA & Android APK terhubung ke satu database Firebase secara real-time. Masuk dengan akun Google yang terdaftar.</p>
+      <p class="auth-sub">Web PWA &amp; Android APK terhubung ke satu database Firebase secara real-time. Masuk dengan akun Google yang terdaftar.</p>
       <button id="btn-google-signin" type="button" class="btn btn-google btn-full">Masuk dengan Google</button>
       <div id="login-error" class="auth-error hidden"></div>
     </div></div>`;
@@ -206,370 +240,15 @@ function renderAuthScreen(root) {
       <img src="./icons/icon-192.png" alt="Logo SIRO-2703" class="auth-logo" />
       <h1 class="auth-title">Akses Belum Diizinkan</h1>
       <p class="auth-sub"><strong>${escapeHtml(state.auth.email)}</strong><br/>${escapeHtml(state.auth.reason)}</p>
-      <button id="btn-signout" type="button" class="btn btn-primary btn-full">Keluar & Ganti Akun</button>
+      <button id="btn-signout" type="button" class="btn btn-primary btn-full">Keluar &amp; Ganti Akun</button>
     </div></div>`;
     root.querySelector('#btn-signout')?.addEventListener('click', signOutUser);
   }
 }
 
-function dateBarHtml() {
-  return `<div class="date-bar no-print">
-    <button type="button" class="btn btn-outline btn-sm" id="btn-date-prev">&lsaquo;</button>
-    <input type="date" id="input-subkon-date" value="${escapeHtml(state.subkonDate)}" />
-    <button type="button" class="btn btn-outline btn-sm" id="btn-date-next">&rsaquo;</button>
-    <button type="button" class="btn btn-outline btn-sm" id="btn-date-today">Hari Ini</button>
-  </div>`;
-}
-
-function bindDateBar(root) {
-  root.querySelector('#btn-date-prev')?.addEventListener('click', () => {
-    state.subkonDate = shiftIsoDate(state.subkonDate, -1); render();
-  });
-  root.querySelector('#btn-date-next')?.addEventListener('click', () => {
-    state.subkonDate = shiftIsoDate(state.subkonDate, 1); render();
-  });
-  root.querySelector('#btn-date-today')?.addEventListener('click', () => {
-    state.subkonDate = todayIsoDate(); render();
-  });
-  root.querySelector('#input-subkon-date')?.addEventListener('change', (e) => {
-    if (e.target.value) { state.subkonDate = e.target.value; render(); }
-  });
-}
-
-function renderReportsView() {
-  const proj = activeProject();
-  const sheet = activeSheet();
-  const projReports = proj ? state.reports.filter((r) => r.projectId === proj.id) : state.reports;
-  const projOptions = state.projects.map((p) =>
-    `<option value="${escapeHtml(p.id)}" ${p.id === proj?.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
-  ).join('');
-
-  return `
-    <div class="card">
-      <div class="row-between">
-        <div style="flex:1;min-width:200px">
-          <div class="meta">Proyek Aktif (sinkron dengan APK)</div>
-          <select id="sel-project" class="select mt-8">${projOptions || '<option value="">Belum ada proyek</option>'}</select>
-        </div>
-        <div class="toolbar-row no-print" style="align-self:flex-end">
-          <label class="btn btn-outline btn-sm" style="cursor:pointer">
-            Upload Denah (IMG/PDF)
-            <input type="file" id="upload-bp-main" accept="image/*,application/pdf" class="hidden" />
-          </label>
-          <button type="button" class="btn btn-outline btn-sm" id="btn-add-sheet">+ Sheet</button>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-new-report">+ Report Baru</button>
-        </div>
-      </div>
-      ${sheet ? `<div class="meta mt-8">Sheet aktif: <strong>${escapeHtml(sheet.name)}</strong> • ${sheet.blueprintUrl ? 'Denah cloud siap' : escapeHtml(sheet.blueprintName || 'Belum ada denah')}</div>` : ''}
-    </div>
-
-    <div class="kpi-row mt-12">
-      <div class="kpi-box"><div class="kpi-label">Reports</div><div class="kpi-val">${projReports.length}</div></div>
-      <div class="kpi-box"><div class="kpi-label">Total Foto</div><div class="kpi-val">${projReports.reduce((a, r) => a + (r.photos?.length || 0), 0)}</div></div>
-      <div class="kpi-box"><div class="kpi-label">Issues</div><div class="kpi-val">${proj ? state.issues.filter((i) => i.projectId === proj.id).length : state.issues.length}</div></div>
-      <div class="kpi-box"><div class="kpi-label">Absen Hari Ini</div><div class="kpi-val">${state.attendances.filter((a) => a.date === state.subkonDate).length}</div></div>
-    </div>
-
-    <div class="grid-2">
-      ${projReports.length === 0 ? `<div class="empty-state" style="grid-column:1/-1">Belum ada Daily Report. Klik <strong>+ Report Baru</strong> untuk memulai.</div>`
-      : projReports.map((r) => `
-        <div class="card">
-          <div class="row-between">
-            <strong>${escapeHtml(r.zone || 'Data Hall')}</strong>
-            <span class="pill ${statusPillClass(r.status)}">${escapeHtml(r.status)}</span>
-          </div>
-          <div class="meta mt-8">${formatDateId(r.date)} • ${escapeHtml(r.vendorName || '-')} • ${escapeHtml(r.workerCount || '0')} pekerja</div>
-          <div class="meta mt-8">${(r.markings?.length || 0)} marking • ${(r.photos?.length || 0)} foto</div>
-          <div class="row-gap mt-12 no-print">
-            <button type="button" class="btn btn-primary btn-sm" data-open-report="${escapeHtml(r.id)}">Buka Workspace</button>
-            <button type="button" class="btn btn-danger btn-sm" data-del-report="${escapeHtml(r.id)}">Hapus</button>
-          </div>
-        </div>`).join('')}
-    </div>`;
-}
-
-function renderWorkspaceView() {
-  const proj = activeProject();
-  const rep = activeReport();
-  const sheet = activeSheet();
-  if (!rep) {
-    state.screen = 'reports';
-    return renderReportsView();
-  }
-  const projIssues = proj ? state.issues.filter((i) => i.projectId === proj.id) : state.issues;
-  const statuses = (proj?.statuses && proj.statuses.length) ? proj.statuses : DEFAULT_STATUSES;
-  const sheets = proj?.sheets || [];
-
-  let tabHtml = '';
-  if (state.wsTab === 'canvas') {
-    tabHtml = `
-      <div class="canvas-shell">
-        <div class="canvas-toolbar">
-          <select id="sel-sheet" class="select" style="width:auto;min-height:38px;font-size:12px">
-            ${sheets.map((s) => `<option value="${escapeHtml(s.id)}" ${s.id === sheet?.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
-          </select>
-          <button type="button" class="tool-btn ${state.tool === 'pan' ? 'active' : ''}" data-tool="pan">Geser</button>
-          <button type="button" class="tool-btn ${state.tool === 'line' ? 'active' : ''}" data-tool="line">Garis</button>
-          <button type="button" class="tool-btn ${state.tool === 'select' ? 'active' : ''}" data-tool="select">Pilih</button>
-          <button type="button" class="tool-btn ${state.tool === 'issue' ? 'active' : ''}" data-tool="issue">Pin Issue</button>
-          <button type="button" class="tool-btn" id="btn-undo">Undo</button>
-          <button type="button" class="tool-btn" id="btn-redo">Redo</button>
-          <button type="button" class="tool-btn" id="btn-del-mark">Hapus Garis</button>
-          <button type="button" class="tool-btn" id="btn-zoom-in">+</button>
-          <button type="button" class="tool-btn" id="btn-zoom-out">&minus;</button>
-          <button type="button" class="tool-btn" id="btn-fit">Fit</button>
-          <label class="tool-btn" style="display:inline-flex;align-items:center;cursor:pointer">
-            Upload Denah
-            <input type="file" id="upload-bp-ws" accept="image/*,application/pdf" class="hidden" />
-          </label>
-        </div>
-        <div class="canvas-stage"><canvas id="blueprint-canvas"></canvas></div>
-        <div class="status-swatch-row">
-          ${statuses.map((st) => `
-            <button type="button" class="swatch-btn ${state.activeStatusId === st.id ? 'active' : ''}" data-status="${escapeHtml(st.id)}">
-              <span class="swatch-dot" style="background:${escapeHtml(st.colorHex)}"></span>${escapeHtml(st.label)}
-            </button>`).join('')}
-        </div>
-      </div>
-      <div class="meta mt-8">Sentuh/drag untuk menggambar jalur trunking. Semua perubahan & pin issue tersimpan otomatis ke Firestore.</div>`;
-  } else if (state.wsTab === 'photos') {
-    const photos = rep.photos || [];
-    tabHtml = `
-      <div class="section-bar no-print">
-        <h3 class="section-title">Foto Dokumentasi (${photos.length})</h3>
-        <label class="btn btn-primary btn-sm" style="cursor:pointer">
-          + Upload Foto
-          <input type="file" id="upload-rep-photo" accept="image/*" multiple class="hidden" />
-        </label>
-      </div>
-      ${photos.length === 0 ? `<div class="empty-state">Belum ada foto bukti. Foto yang diunggah akan langsung tampil di APK & Web.</div>`
-      : `<div class="photo-grid">${photos.map((p, idx) => `
-        <div class="photo-card">
-          <img src="${safeUrl(getCachedMediaUrl(p.url))}" data-media-ref="${escapeHtml(p.url)}" alt="Foto ${idx + 1}" />
-          <div class="photo-body">
-            <input class="input" data-photo-cap="${idx}" value="${escapeHtml(p.caption || '')}" placeholder="Keterangan foto…" />
-            <div class="row-between mt-8">
-              <span class="meta">${escapeHtml(p.timestamp || '')}</span>
-              <button type="button" class="btn btn-danger btn-sm no-print" data-del-photo="${idx}">Hapus</button>
-            </div>
-          </div>
-        </div>`).join('')}</div>`}`;
-  } else if (state.wsTab === 'issues') {
-    tabHtml = `
-      <div class="section-bar no-print">
-        <h3 class="section-title">Daftar Issues (${projIssues.length})</h3>
-        <div class="row-gap">
-          <button type="button" class="btn btn-outline btn-sm" id="btn-export-issues">CSV</button>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-add-issue">+ Tambah Issue</button>
-        </div>
-      </div>
-      <div class="grid-2">
-        ${projIssues.length === 0 ? `<div class="empty-state" style="grid-column:1/-1">Belum ada issue tercatat.</div>`
-      : projIssues.map((iss) => `
-          <div class="card">
-            <div class="row-between">
-              <strong>${escapeHtml(iss.code)} • ${escapeHtml(iss.title)}</strong>
-              <span class="pill ${statusPillClass(iss.severity)}">${escapeHtml(iss.severity)}</span>
-            </div>
-            <div class="meta mt-8">${escapeHtml(iss.area || '-')} • Status: <strong>${escapeHtml(iss.status)}</strong></div>
-            ${iss.description ? `<p style="margin:6px 0;font-size:13px">${escapeHtml(iss.description)}</p>` : ''}
-            ${iss.photos?.length ? `<div class="photo-thumb-row">${iss.photos.map((p) => `<img class="photo-thumb" src="${safeUrl(getCachedMediaUrl(p.url))}" data-media-ref="${escapeHtml(p.url)}" alt="Bukti" />`).join('')}</div>` : ''}
-            <div class="row-gap mt-8 no-print">
-              <button type="button" class="btn btn-outline btn-sm" data-edit-issue="${escapeHtml(iss.id)}">Edit</button>
-              <button type="button" class="btn btn-danger btn-sm" data-del-issue="${escapeHtml(iss.id)}">Hapus</button>
-            </div>
-          </div>`).join('')}
-      </div>`;
-  } else {
-    tabHtml = `
-      <div class="card">
-        <div class="row-between">
-          <h3 style="margin:0">Ringkasan Report</h3>
-          <button type="button" class="btn btn-outline btn-sm no-print" id="btn-print-rep">Cetak / PDF</button>
-        </div>
-        <div class="grid-2 mt-12">
-          <div class="field"><label>Zona</label><input id="sum-zone" class="input" value="${escapeHtml(rep.zone || '')}" /></div>
-          <div class="field"><label>Status</label><select id="sum-status" class="select">${REPORT_STATUSES.map((s) => `<option value="${s}" ${rep.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
-        </div>
-        <div class="grid-2">
-          <div class="field"><label>Vendor</label><input id="sum-vendor" class="input" value="${escapeHtml(rep.vendorName || '')}" ${lockedVendor() ? 'readonly' : ''} /></div>
-          <div class="field"><label>Jumlah Pekerja</label><input id="sum-workers" class="input" value="${escapeHtml(rep.workerCount || '')}" /></div>
-        </div>
-        <div class="field"><label>Rincian Manpower</label><input id="sum-manpower" class="input" value="${escapeHtml(rep.manpower || '')}" /></div>
-        <div class="field"><label>Catatan</label><textarea id="sum-notes" class="textarea">${escapeHtml(rep.notes || '')}</textarea></div>
-        <div class="field"><label>Komentar Supervisor</label><textarea id="sum-comment" class="textarea">${escapeHtml(rep.supervisorComment || '')}</textarea></div>
-        <button type="button" class="btn btn-primary no-print" id="btn-save-summary">Simpan Perubahan</button>
-      </div>`;
-  }
-
-  return `
-    <div class="section-bar no-print">
-      <div class="row-gap">
-        <button type="button" class="btn btn-outline btn-sm" id="btn-ws-back">&larr; Kembali</button>
-        <div>
-          <strong>${escapeHtml(rep.zone || 'Workspace')}</strong>
-          <div class="meta">${formatDateId(rep.date)} • ${escapeHtml(rep.status)}</div>
-        </div>
-      </div>
-    </div>
-    <div class="ws-tabs no-print">
-      <button type="button" class="tab-btn ${state.wsTab === 'canvas' ? 'active' : ''}" data-ws-tab="canvas">Drawing</button>
-      <button type="button" class="tab-btn ${state.wsTab === 'photos' ? 'active' : ''}" data-ws-tab="photos">Photos <span class="badge">${rep.photos?.length || 0}</span></button>
-      <button type="button" class="tab-btn ${state.wsTab === 'issues' ? 'active' : ''}" data-ws-tab="issues">Issues <span class="badge">${projIssues.length}</span></button>
-      <button type="button" class="tab-btn ${state.wsTab === 'summary' ? 'active' : ''}" data-ws-tab="summary">Report</button>
-    </div>
-    ${tabHtml}`;
-}
-
-function renderAttendanceView() {
-  const rows = state.attendances.filter((a) => a.date === state.subkonDate);
-  const hadir = rows.filter((a) => a.status === 'Hadir' || a.status === 'Lembur').length;
-  return `
-    <div class="section-bar">
-      ${dateBarHtml()}
-      <div class="row-gap no-print">
-        <button type="button" class="btn btn-outline btn-sm" id="btn-export-subkon">CSV</button>
-        <button type="button" class="btn btn-outline btn-sm" id="btn-print-subkon">Cetak</button>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-add-att">+ Tambah Absen</button>
-      </div>
-    </div>
-    <div class="kpi-row">
-      <div class="kpi-box"><div class="kpi-label">Total</div><div class="kpi-val">${rows.length}</div></div>
-      <div class="kpi-box"><div class="kpi-label">Hadir/Lembur</div><div class="kpi-val">${hadir}</div></div>
-      <div class="kpi-box"><div class="kpi-label">APD Lengkap</div><div class="kpi-val">${rows.filter((a) => a.apdChecked).length}</div></div>
-      <div class="kpi-box"><div class="kpi-label">Tanggal</div><div class="kpi-val" style="font-size:15px">${formatDateId(state.subkonDate)}</div></div>
-    </div>
-    <div class="grid-2">
-      ${rows.length === 0 ? `<div class="empty-state" style="grid-column:1/-1">Belum ada data absensi pada ${formatDateId(state.subkonDate)}.</div>`
-      : rows.map((a) => `
-        <div class="card">
-          <div class="row-between">
-            <strong>${escapeHtml(a.workerName)}</strong>
-            <span class="pill ${statusPillClass(a.status)}">${escapeHtml(a.status)}</span>
-          </div>
-          <div class="meta mt-8">${escapeHtml(a.vendorName)} • ${escapeHtml(a.role)} • Shift ${escapeHtml(a.shift)}</div>
-          <div class="meta mt-8">Masuk: ${escapeHtml(a.checkInTime || '-')} | Pulang: ${escapeHtml(a.checkOutTime || '-')} | ${escapeHtml(a.zone)}</div>
-          <div class="row-gap mt-8 no-print">
-            <button type="button" class="btn btn-outline btn-sm" data-edit-att="${escapeHtml(a.id)}">Edit</button>
-            <button type="button" class="btn btn-danger btn-sm" data-del-att="${escapeHtml(a.id)}">Hapus</button>
-          </div>
-        </div>`).join('')}
-    </div>`;
-}
-
-function renderActivitiesView() {
-  const rows = state.activities.filter((a) => a.date === state.subkonDate);
-  return `
-    <div class="section-bar">
-      ${dateBarHtml()}
-      <div class="row-gap no-print">
-        <button type="button" class="btn btn-outline btn-sm" id="btn-export-subkon">CSV</button>
-        <button type="button" class="btn btn-outline btn-sm" id="btn-print-subkon">Cetak</button>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-add-act">+ Tambah Activity</button>
-      </div>
-    </div>
-    <div class="grid-2">
-      ${rows.length === 0 ? `<div class="empty-state" style="grid-column:1/-1">Belum ada activity report pada ${formatDateId(state.subkonDate)}.</div>`
-      : rows.map((act) => `
-        <div class="card">
-          <div class="row-between">
-            <strong>${escapeHtml(act.activityTitle)}</strong>
-            <span class="pill ${statusPillClass(act.status)}">${escapeHtml(act.status)}</span>
-          </div>
-          <div class="meta mt-8">${escapeHtml(act.vendorName)} • ${escapeHtml(act.category)} • ${escapeHtml(act.zone)}</div>
-          <div class="progress-track mt-8"><div class="progress-fill" style="width:${Math.max(0, Math.min(100, Number(act.progressPercent) || 0))}%"></div></div>
-          <div class="meta mt-8">Progress ${Number(act.progressPercent) || 0}% • ${Number(act.manpowerCount) || 0} pekerja ${act.actualOutput ? `• ${escapeHtml(act.actualOutput)}` : ''}</div>
-          ${act.photos?.length ? `<div class="photo-thumb-row">${act.photos.map((p) => `<img class="photo-thumb" src="${safeUrl(getCachedMediaUrl(p.url))}" data-media-ref="${escapeHtml(p.url)}" alt="Foto activity" />`).join('')}</div>` : ''}
-          <div class="row-gap mt-8 no-print">
-            <button type="button" class="btn btn-outline btn-sm" data-edit-act="${escapeHtml(act.id)}">Edit</button>
-            <button type="button" class="btn btn-danger btn-sm" data-del-act="${escapeHtml(act.id)}">Hapus</button>
-          </div>
-        </div>`).join('')}
-    </div>`;
-}
-
-function renderMaterialsView() {
-  const rows = state.materials.filter((m) => m.date === state.subkonDate);
-  return `
-    <div class="section-bar">
-      ${dateBarHtml()}
-      <div class="row-gap no-print">
-        <button type="button" class="btn btn-outline btn-sm" id="btn-export-subkon">CSV</button>
-        <button type="button" class="btn btn-outline btn-sm" id="btn-print-subkon">Cetak</button>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-add-mat">+ Log Material</button>
-      </div>
-    </div>
-    <div class="grid-2">
-      ${rows.length === 0 ? `<div class="empty-state" style="grid-column:1/-1">Belum ada log pengambilan material pada ${formatDateId(state.subkonDate)}.</div>`
-      : rows.map((m) => `
-        <div class="card">
-          <div class="row-between">
-            <strong>${escapeHtml(m.materialName)}</strong>
-            <span class="pill pill-orange">${escapeHtml(m.quantity)} ${escapeHtml(m.unit)}</span>
-          </div>
-          <div class="meta mt-8">${escapeHtml(m.vendorName)} • PIC: ${escapeHtml(m.takenBy)} • ${escapeHtml(m.zone)}</div>
-          ${m.notes ? `<div class="meta mt-8">${escapeHtml(m.notes)}</div>` : ''}
-          <div class="row-gap mt-8 no-print">
-            <button type="button" class="btn btn-outline btn-sm" data-edit-mat="${escapeHtml(m.id)}">Edit</button>
-            <button type="button" class="btn btn-danger btn-sm" data-del-mat="${escapeHtml(m.id)}">Hapus</button>
-          </div>
-        </div>`).join('')}
-    </div>`;
-}
-
-function renderAdminView() {
-  if (!state.auth.isAdmin) {
-    return `<div class="empty-state">Halaman ini khusus Administrator.</div>`;
-  }
-  return `
-    <div class="card">
-      <div class="row-between">
-        <div>
-          <h3 style="margin:0">Penyimpanan Foto &amp; Denah Otomatis</h3>
-          <div class="meta">Gratis lewat Firestore antara Android APK &amp; Web PWA — tanpa API key, tanpa akun tambahan, dan tanpa kartu kredit.</div>
-        </div>
-        <span class="pill pill-green">Aktif</span>
-      </div>
-    </div>
-    <div class="card">
-      <div class="row-between">
-        <div>
-          <h3 style="margin:0">Kelola Proyek & Denah</h3>
-          <div class="meta">Proyek baru otomatis tersedia di Android APK dan Web PWA</div>
-        </div>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-new-proj">+ Proyek Baru</button>
-      </div>
-    </div>
-    <div class="card">
-      <div class="row-between">
-        <div>
-          <h3 style="margin:0">Akun Google Vendor (RBAC)</h3>
-          <div class="meta">Vendor hanya dapat melihat & mengubah datanya sendiri</div>
-        </div>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-add-vendor">+ Daftarkan Vendor</button>
-      </div>
-      <div class="grid-2 mt-12">
-        ${state.authorizedUsers.length === 0 ? `<div class="empty-state" style="grid-column:1/-1">Belum ada akun tambahan.</div>`
-      : state.authorizedUsers.map((u) => `
-          <div class="card">
-            <div class="row-between">
-              <strong>${escapeHtml(u.vendorName || u.email)}</strong>
-              <span class="pill ${u.active ? 'pill-green' : 'pill-rose'}">${u.active ? 'Aktif' : 'Nonaktif'}</span>
-            </div>
-            <div class="meta mt-8">${escapeHtml(u.email)} • Role: <strong>${escapeHtml(u.role)}</strong></div>
-            <div class="row-gap mt-8">
-              <button type="button" class="btn btn-outline btn-sm" data-edit-vendor="${escapeHtml(u.id)}">Edit</button>
-              <button type="button" class="btn btn-outline btn-sm" data-toggle-vendor="${escapeHtml(u.id)}">${u.active ? 'Nonaktifkan' : 'Aktifkan'}</button>
-              <button type="button" class="btn btn-danger btn-sm" data-del-vendor="${escapeHtml(u.id)}">Hapus</button>
-            </div>
-          </div>`).join('')}
-      </div>
-    </div>`;
-}
-
 async function handleBlueprintUpload(file) {
   if (!file) return;
-  let proj = activeProject();
+  const proj = activeProject();
   if (!proj) {
     toast('Buat proyek terlebih dahulu.');
     return;
@@ -593,6 +272,24 @@ async function handleBlueprintUpload(file) {
   }
 }
 
+async function handleUploadReportPhotos(files) {
+  const rep = activeReport();
+  if (!rep || !files.length) return;
+  toast('Mengunggah foto ke cloud gratis…');
+  try {
+    const uploaded = [];
+    for (const f of files) uploaded.push(await uploadPhotoToStorage('report', rep.id, f));
+    await saveDailyReport({
+      ...rep,
+      photos: [...(rep.photos || []), ...uploaded],
+      auditLog: addAudit(rep, `Menambah ${uploaded.length} foto bukti`)
+    }, lockedVendor());
+    toast('Foto tersimpan & tersinkronisasi!');
+  } catch (err) {
+    toast(`Upload foto gagal: ${err?.message || 'Coba ulangi beberapa saat lagi.'}`);
+  }
+}
+
 function render() {
   const root = document.getElementById('app');
   if (!root) return;
@@ -603,18 +300,25 @@ function render() {
   }
 
   const proj = activeProject();
+  const sheet = activeSheet();
+  const rep = activeReport();
+  if (state.screen === 'workspace' && !rep) state.screen = 'reports';
+
   const repCount = proj ? state.reports.filter((r) => r.projectId === proj.id).length : state.reports.length;
   const attCount = state.attendances.filter((a) => a.date === state.subkonDate).length;
   const actCount = state.activities.filter((a) => a.date === state.subkonDate).length;
   const matCount = state.materials.filter((m) => m.date === state.subkonDate).length;
+  const subTitle = proj
+    ? (proj.sheets?.length > 1 ? `${proj.name} • ${proj.sheets.length} Sheets` : proj.name)
+    : 'Cloud Workspace';
 
   let mainHtml = '';
-  if (state.screen === 'reports') mainHtml = renderReportsView();
-  else if (state.screen === 'workspace') mainHtml = renderWorkspaceView();
-  else if (state.screen === 'attendance') mainHtml = renderAttendanceView();
-  else if (state.screen === 'activities') mainHtml = renderActivitiesView();
-  else if (state.screen === 'materials') mainHtml = renderMaterialsView();
-  else if (state.screen === 'admin') mainHtml = renderAdminView();
+  if (state.screen === 'reports') mainHtml = renderReportsView({ state, proj, sheet });
+  else if (state.screen === 'workspace') mainHtml = renderWorkspaceView({ state, proj, rep, sheet, lockedVendor: lockedVendor() });
+  else if (state.screen === 'attendance') mainHtml = renderAttendanceView({ state });
+  else if (state.screen === 'activities') mainHtml = renderActivitiesView({ state });
+  else if (state.screen === 'materials') mainHtml = renderMaterialsView({ state });
+  else if (state.screen === 'admin') mainHtml = renderAdminView({ state, proj, sheet });
 
   root.innerHTML = `
     <header class="app-header">
@@ -622,21 +326,21 @@ function render() {
         <img src="./icons/icon-192.png" alt="Logo SIRO-2703" class="brand-logo" />
         <div>
           <div class="brand-title">SIRO-2703</div>
-          <div class="brand-sub">${escapeHtml(proj?.name || 'Cloud Workspace')}</div>
+          <div class="brand-sub">${escapeHtml(subTitle)}</div>
         </div>
       </div>
       <div class="header-actions no-print">
         <span class="role-chip">${escapeHtml(state.auth.isAdmin ? 'ADMIN' : (state.auth.vendorName || 'VENDOR'))}</span>
-        ${state.auth.isAdmin ? `<button type="button" class="icon-btn" id="btn-toggle-admin">${state.screen === 'admin' ? 'Tutup Admin' : 'Admin'}</button>` : ''}
-        <button type="button" class="icon-btn" id="btn-signout-header">Keluar</button>
+        ${state.auth.isAdmin ? `<button type="button" class="icon-btn ${state.screen === 'admin' ? 'active' : ''}" id="btn-toggle-admin" aria-label="Setup Admin">${ICONS.settings}</button>` : ''}
+        <button type="button" class="icon-btn" id="btn-signout-header" aria-label="Keluar">${ICONS.logout}</button>
       </div>
     </header>
     ${state.screen !== 'workspace' && state.screen !== 'admin' ? `
       <nav class="module-tabs no-print">
-        <button type="button" class="tab-btn ${state.screen === 'reports' ? 'active' : ''}" data-nav="reports">Reports <span class="badge">${repCount}</span></button>
-        <button type="button" class="tab-btn ${state.screen === 'attendance' ? 'active' : ''}" data-nav="attendance">Absen <span class="badge">${attCount}</span></button>
-        <button type="button" class="tab-btn ${state.screen === 'activities' ? 'active' : ''}" data-nav="activities">Activity <span class="badge">${actCount}</span></button>
-        <button type="button" class="tab-btn ${state.screen === 'materials' ? 'active' : ''}" data-nav="materials">Material <span class="badge">${matCount}</span></button>
+        <button type="button" class="tab-btn ${state.screen === 'reports' ? 'active' : ''}" data-nav="reports">${ICONS.reports}<span>Reports</span> <span class="badge">${repCount}</span></button>
+        <button type="button" class="tab-btn ${state.screen === 'attendance' ? 'active' : ''}" data-nav="attendance">${ICONS.attendance}<span>Absen</span> <span class="badge">${attCount}</span></button>
+        <button type="button" class="tab-btn ${state.screen === 'activities' ? 'active' : ''}" data-nav="activities">${ICONS.activity}<span>Activity</span> <span class="badge">${actCount}</span></button>
+        <button type="button" class="tab-btn ${state.screen === 'materials' ? 'active' : ''}" data-nav="materials">${ICONS.material}<span>Material</span> <span class="badge">${matCount}</span></button>
       </nav>` : ''}
     <main class="app-main">${mainHtml}</main>`;
 
@@ -646,8 +350,13 @@ function render() {
 
 function bindEvents(root) {
   root.querySelector('#btn-toggle-admin')?.addEventListener('click', () => {
-    state.screen = state.screen === 'admin' ? 'reports' : 'admin';
-    render();
+    state.screen = state.screen === 'admin' ? 'reports' : 'admin'; render();
+  });
+  root.querySelector('#btn-open-setup')?.addEventListener('click', () => {
+    state.screen = 'admin'; render();
+  });
+  root.querySelector('#btn-admin-done')?.addEventListener('click', () => {
+    state.screen = 'reports'; render();
   });
   root.querySelector('#btn-signout-header')?.addEventListener('click', () => {
     openConfirmModal('Keluar dari SIRO-2703?', `Anda masuk sebagai ${state.auth.email}.`, signOutUser);
@@ -655,13 +364,35 @@ function bindEvents(root) {
   root.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => { state.screen = btn.dataset.nav; render(); });
   });
-  bindDateBar(root);
+  root.querySelectorAll('[data-zoom-ref]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openLightbox(el.dataset.zoomRef);
+    });
+  });
 
-  // Reports screen events
+  // Date bar
+  root.querySelector('#btn-date-prev')?.addEventListener('click', () => {
+    state.subkonDate = shiftIsoDate(state.subkonDate, -1); render();
+  });
+  root.querySelector('#btn-date-next')?.addEventListener('click', () => {
+    state.subkonDate = shiftIsoDate(state.subkonDate, 1); render();
+  });
+  root.querySelector('#btn-date-today')?.addEventListener('click', () => {
+    state.subkonDate = todayIsoDate(); render();
+  });
+  root.querySelector('#input-subkon-date')?.addEventListener('change', (e) => {
+    if (e.target.value) { state.subkonDate = e.target.value; render(); }
+  });
+
+  // Dashboard / Reports
   root.querySelector('#sel-project')?.addEventListener('change', (e) => {
     state.activeProjectId = e.target.value; render();
   });
   root.querySelector('#upload-bp-main')?.addEventListener('change', (e) => {
+    handleBlueprintUpload(e.target.files?.[0]); e.target.value = '';
+  });
+  root.querySelector('#upload-bp-admin')?.addEventListener('change', (e) => {
     handleBlueprintUpload(e.target.files?.[0]); e.target.value = '';
   });
   root.querySelector('#btn-add-sheet')?.addEventListener('click', () => {
@@ -687,7 +418,14 @@ function bindEvents(root) {
       defaultVendor: '',
       lockedVendor: lockedVendor(),
       onSave: async (data) => {
-        const id = await saveDailyReport({ ...data, projectId: proj.id, status: 'Draft', markings: [], photos: [], auditLog: [] }, lockedVendor());
+        const id = await saveDailyReport({
+          ...data,
+          projectId: proj.id,
+          status: 'Draft',
+          markings: [],
+          photos: [],
+          auditLog: [{ timestamp: nowTimeHHMM(), actor: lockedVendor() || 'Admin', action: 'Membuat Daily Report baru' }]
+        }, lockedVendor());
         state.activeReportId = id;
         state.screen = 'workspace';
         state.wsTab = 'canvas';
@@ -696,16 +434,18 @@ function bindEvents(root) {
       }
     });
   });
-  root.querySelectorAll('[data-open-report]').forEach((b) => {
-    b.addEventListener('click', () => {
-      state.activeReportId = b.dataset.openReport;
+  root.querySelectorAll('[data-open-report]').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('[data-del-report]')) return;
+      state.activeReportId = card.dataset.openReport;
       state.screen = 'workspace';
       state.wsTab = 'canvas';
       render();
     });
   });
   root.querySelectorAll('[data-del-report]').forEach((b) => {
-    b.addEventListener('click', () => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
       openConfirmModal('Hapus Daily Report?', 'Report beserta marking akan dihapus dari cloud.', async () => {
         await deleteDailyReport(b.dataset.delReport);
         toast('Report dihapus');
@@ -713,7 +453,7 @@ function bindEvents(root) {
     });
   });
 
-  // Workspace events
+  // Workspace
   root.querySelector('#btn-ws-back')?.addEventListener('click', () => { state.screen = 'reports'; render(); });
   root.querySelectorAll('[data-ws-tab]').forEach((b) => {
     b.addEventListener('click', () => { state.wsTab = b.dataset.wsTab; render(); });
@@ -746,10 +486,7 @@ function bindEvents(root) {
             existing: iss,
             lockedVendor: lockedVendor(),
             onUploadPhoto: (f) => uploadPhotoToStorage('issue', iss.id, f),
-            onSave: async (data) => {
-              await saveIssue(data, lockedVendor());
-              toast('Issue diperbarui');
-            }
+            onSave: async (data) => { await saveIssue(data, lockedVendor()); toast('Issue diperbarui'); }
           });
         }
       });
@@ -768,16 +505,13 @@ function bindEvents(root) {
       state.blueprintEditor = editor;
       if (rawBlueprintUrl && !cachedBlueprintUrl) {
         resolveMediaUrl(rawBlueprintUrl).then((resolved) => {
-          if (resolved && state.blueprintEditor === editor) {
-            editor.setState({ blueprintUrl: resolved });
-          }
+          if (resolved && state.blueprintEditor === editor) editor.setState({ blueprintUrl: resolved });
         }).catch(() => {});
       }
       window.addEventListener('resize', () => state.blueprintEditor?.resize(), { once: true });
 
       root.querySelector('#sel-sheet')?.addEventListener('change', async (e) => {
-        if (!proj) return;
-        await saveProject({ ...proj, activeSheetId: e.target.value }, state.auth.isAdmin);
+        if (proj) await saveProject({ ...proj, activeSheetId: e.target.value }, state.auth.isAdmin);
       });
       root.querySelectorAll('[data-tool]').forEach((b) => {
         b.addEventListener('click', () => { state.tool = b.dataset.tool; render(); });
@@ -796,20 +530,12 @@ function bindEvents(root) {
       });
     }
   }
+
+  root.querySelector('#upload-rep-camera')?.addEventListener('change', async (e) => {
+    await handleUploadReportPhotos(Array.from(e.target.files || [])); e.target.value = '';
+  });
   root.querySelector('#upload-rep-photo')?.addEventListener('change', async (e) => {
-    const rep = activeReport();
-    const files = Array.from(e.target.files || []);
-    if (!rep || !files.length) return;
-    toast('Mengunggah foto ke cloud gratis…');
-    try {
-      const uploaded = [];
-      for (const f of files) uploaded.push(await uploadPhotoToStorage('report', rep.id, f));
-      await saveDailyReport({ ...rep, photos: [...(rep.photos || []), ...uploaded] }, lockedVendor());
-      toast('Foto tersimpan & tersinkronisasi!');
-    } catch (err) {
-      toast(`Upload foto gagal: ${err?.message || 'Coba ulangi beberapa saat lagi.'}`);
-    }
-    e.target.value = '';
+    await handleUploadReportPhotos(Array.from(e.target.files || [])); e.target.value = '';
   });
   root.querySelectorAll('[data-photo-cap]').forEach((inp) => {
     inp.addEventListener('change', async () => {
@@ -825,6 +551,33 @@ function bindEvents(root) {
       const idx = Number(btn.dataset.delPhoto);
       const next = (rep.photos || []).filter((_, i) => i !== idx);
       await saveDailyReport({ ...rep, photos: next }, lockedVendor());
+    });
+  });
+
+  // Issues tab
+  root.querySelector('#filter-iss-status')?.addEventListener('change', (e) => {
+    state.issueStatusFilter = e.target.value; render();
+  });
+  root.querySelector('#filter-iss-sev')?.addEventListener('change', (e) => {
+    state.issueSevFilter = e.target.value; render();
+  });
+  root.querySelectorAll('[data-quick-issue-status]').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      const iss = state.issues.find((x) => x.id === sel.dataset.quickIssueStatus);
+      if (!iss) return;
+      await saveIssue({ ...iss, status: sel.value }, lockedVendor());
+      toast(`Status ${iss.code} → ${sel.value}`);
+    });
+  });
+  root.querySelectorAll('[data-jump-issue]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const iss = state.issues.find((x) => x.id === b.dataset.jumpIssue);
+      const proj = activeProject();
+      if (iss?.sheetId && proj && proj.activeSheetId !== iss.sheetId) {
+        await saveProject({ ...proj, activeSheetId: iss.sheetId }, state.auth.isAdmin);
+      }
+      state.wsTab = 'canvas';
+      render();
     });
   });
   root.querySelector('#btn-add-issue')?.addEventListener('click', () => {
@@ -865,23 +618,35 @@ function bindEvents(root) {
       });
     });
   });
+
+  // Report Summary & Workflow
   root.querySelector('#btn-print-rep')?.addEventListener('click', printCurrentView);
-  root.querySelector('#btn-save-summary')?.addEventListener('click', async () => {
+  const saveSummary = async (overrideStatus, actionLabel) => {
     const rep = activeReport(); if (!rep) return;
+    const activities = Array.from(root.querySelectorAll('.sum-act-chk:checked')).map((el) => el.value);
+    const nextStatus = overrideStatus || root.querySelector('#sum-status')?.value || rep.status;
     await saveDailyReport({
       ...rep,
-      zone: root.querySelector('#sum-zone').value.trim(),
-      status: root.querySelector('#sum-status').value,
-      vendorName: lockedVendor() || root.querySelector('#sum-vendor').value.trim(),
-      workerCount: root.querySelector('#sum-workers').value.trim(),
-      manpower: root.querySelector('#sum-manpower').value.trim(),
-      notes: root.querySelector('#sum-notes').value.trim(),
-      supervisorComment: root.querySelector('#sum-comment').value.trim()
+      zone: root.querySelector('#sum-zone')?.value.trim() || rep.zone,
+      status: nextStatus,
+      vendorName: lockedVendor() || root.querySelector('#sum-vendor')?.value.trim() || rep.vendorName,
+      workerCount: root.querySelector('#sum-workers')?.value.trim() ?? rep.workerCount,
+      manpower: root.querySelector('#sum-manpower')?.value.trim() ?? rep.manpower,
+      safety: root.querySelector('#sum-safety')?.value.trim() || rep.safety,
+      activities,
+      notes: root.querySelector('#sum-notes')?.value.trim() ?? rep.notes,
+      supervisorComment: root.querySelector('#sum-comment')?.value.trim() ?? rep.supervisorComment,
+      auditLog: addAudit(rep, actionLabel || 'Memperbarui ringkasan report')
     }, lockedVendor());
-    toast('Ringkasan report disimpan ke cloud');
-  });
+    toast(actionLabel ? `Berhasil: ${actionLabel}` : 'Ringkasan report disimpan');
+  };
+  root.querySelector('#btn-save-summary')?.addEventListener('click', () => saveSummary(null, null));
+  root.querySelector('#btn-wf-submit')?.addEventListener('click', () => saveSummary('Submitted', 'Submit Report'));
+  root.querySelector('#btn-wf-approve')?.addEventListener('click', () => saveSummary('Approved', 'Approved oleh Supervisor'));
+  root.querySelector('#btn-wf-revise')?.addEventListener('click', () => saveSummary('Revision Requested', 'Meminta Revisi'));
+  root.querySelector('#btn-wf-reopen')?.addEventListener('click', () => saveSummary('Draft', 'Membuka ulang untuk revisi'));
 
-  // Subkon common export/print
+  // Subkon common export/print & filters
   root.querySelector('#btn-export-subkon')?.addEventListener('click', () => {
     exportSubkonCsv({
       date: state.subkonDate,
@@ -892,8 +657,47 @@ function bindEvents(root) {
     });
   });
   root.querySelector('#btn-print-subkon')?.addEventListener('click', printCurrentView);
+  root.querySelector('#filter-att-vendor')?.addEventListener('change', (e) => { state.attVendorFilter = e.target.value; render(); });
+  root.querySelector('#filter-att-status')?.addEventListener('change', (e) => { state.attStatusFilter = e.target.value; render(); });
+  root.querySelector('#filter-act-vendor')?.addEventListener('change', (e) => { state.actVendorFilter = e.target.value; render(); });
+  root.querySelector('#filter-act-status')?.addEventListener('change', (e) => { state.actStatusFilter = e.target.value; render(); });
+  root.querySelector('#filter-mat-vendor')?.addEventListener('change', (e) => { state.matVendorFilter = e.target.value; render(); });
 
   // Attendance
+  root.querySelector('#btn-copy-yesterday')?.addEventListener('click', async () => {
+    const yesterday = shiftIsoDate(state.subkonDate, -1);
+    const prev = state.attendances.filter((a) => a.date === yesterday);
+    if (!prev.length) return toast('Tidak ada data absensi kemarin.');
+    const existingKeys = new Set(state.attendances.filter((a) => a.date === state.subkonDate).map((a) => `${a.vendorName}|${a.workerName}`));
+    let copied = 0;
+    for (const a of prev) {
+      if (existingKeys.has(`${a.vendorName}|${a.workerName}`)) continue;
+      await saveAttendance({
+        vendorName: a.vendorName,
+        projectName: a.projectName || activeProject()?.name || '',
+        date: state.subkonDate,
+        workerName: a.workerName,
+        role: a.role,
+        shift: a.shift,
+        status: 'Hadir',
+        checkInTime: nowTimeHHMM(),
+        checkOutTime: '',
+        zone: a.zone,
+        apdChecked: true,
+        notes: ''
+      }, lockedVendor());
+      copied += 1;
+    }
+    toast(copied ? `${copied} pekerja disalin dari kemarin` : 'Semua pekerja kemarin sudah tercatat');
+  });
+  root.querySelectorAll('[data-checkout-att]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const existing = state.attendances.find((x) => x.id === b.dataset.checkoutAtt);
+      if (!existing) return;
+      await saveAttendance({ ...existing, checkOutTime: nowTimeHHMM() }, lockedVendor());
+      toast(`Jam pulang ${existing.workerName} tercatat`);
+    });
+  });
   root.querySelector('#btn-add-att')?.addEventListener('click', () => {
     openAttendanceModal({
       date: state.subkonDate,
@@ -977,19 +781,66 @@ function bindEvents(root) {
     });
   });
 
-  // Admin
-  root.querySelector('#btn-new-proj')?.addEventListener('click', () => {
-    openNewProjectModal(async ({ name, sheetName }) => {
-      const sheetId = makeId('sheet');
-      const id = await saveProject({
-        name,
-        activeSheetId: sheetId,
-        sheets: [{ id: sheetId, name: sheetName, blueprintName: 'Belum ada denah diunggah', blueprintUrl: '', blueprintStoragePath: '' }],
-        statuses: DEFAULT_STATUSES
-      }, true);
-      state.activeProjectId = id;
-      toast('Proyek baru dibuat & tersinkronisasi');
+  // Admin Setup
+  root.querySelector('#btn-admin-create-proj')?.addEventListener('click', async () => {
+    const inp = root.querySelector('#admin-new-proj-name');
+    const name = inp?.value.trim() || '';
+    if (!name) return toast('Masukkan nama proyek terlebih dahulu.');
+    const sheetId = makeId('sheet');
+    const id = await saveProject({
+      name,
+      activeSheetId: sheetId,
+      sheets: [{ id: sheetId, name: 'Sheet 1 - Utama', blueprintName: 'Belum ada denah diunggah', blueprintUrl: '', blueprintStoragePath: '' }],
+      statuses: DEFAULT_STATUSES
+    }, true);
+    state.activeProjectId = id;
+    inp.value = '';
+    toast('Proyek baru dibuat & tersinkronisasi');
+  });
+  root.querySelectorAll('[data-switch-sheet]').forEach((row) => {
+    row.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-del-sheet]')) return;
+      const proj = activeProject(); if (!proj) return;
+      await saveProject({ ...proj, activeSheetId: row.dataset.switchSheet }, true);
+      toast('Sheet aktif diganti');
     });
+  });
+  root.querySelectorAll('[data-del-sheet]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const proj = activeProject(); if (!proj || (proj.sheets?.length || 0) <= 1) return;
+      openConfirmModal('Hapus Sheet Denah?', 'Sheet ini akan dihapus dari proyek.', async () => {
+        const remaining = proj.sheets.filter((s) => s.id !== btn.dataset.delSheet);
+        const nextActive = remaining.some((s) => s.id === proj.activeSheetId) ? proj.activeSheetId : remaining[0].id;
+        await saveProject({ ...proj, sheets: remaining, activeSheetId: nextActive }, true);
+        toast('Sheet dihapus');
+      });
+    });
+  });
+  root.querySelectorAll('[data-pick-color]').forEach((sw) => {
+    sw.addEventListener('click', () => { state.newStatusColor = sw.dataset.pickColor; render(); });
+  });
+  root.querySelector('#btn-add-status')?.addEventListener('click', async () => {
+    const proj = activeProject(); if (!proj) return;
+    const label = root.querySelector('#admin-new-status-label')?.value.trim() || '';
+    if (!label) return toast('Masukkan label status terlebih dahulu.');
+    const cur = proj.statuses?.length ? proj.statuses : DEFAULT_STATUSES;
+    await saveProject({ ...proj, statuses: [...cur, { id: makeId('st'), label, colorHex: state.newStatusColor }] }, true);
+    toast('Status warna ditambahkan');
+  });
+  root.querySelectorAll('[data-rm-status]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const proj = activeProject(); if (!proj) return;
+      const cur = proj.statuses?.length ? proj.statuses : DEFAULT_STATUSES;
+      if (cur.length <= 1) return;
+      await saveProject({ ...proj, statuses: cur.filter((s) => s.id !== btn.dataset.rmStatus) }, true);
+      toast('Status warna dihapus');
+    });
+  });
+  root.querySelector('#btn-reset-statuses')?.addEventListener('click', async () => {
+    const proj = activeProject(); if (!proj) return;
+    await saveProject({ ...proj, statuses: DEFAULT_STATUSES }, true);
+    toast('Legenda status dikembalikan ke default');
   });
   root.querySelector('#btn-add-vendor')?.addEventListener('click', () => {
     openVendorAccountModal({

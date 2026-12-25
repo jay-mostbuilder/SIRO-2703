@@ -1,4 +1,4 @@
-const CACHE_NAME = 'siro-2703-shell-v3';
+const CACHE_NAME = 'siro-2703-shell-v4';
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,10 +9,13 @@ const APP_SHELL = [
   './icons/apple-touch-icon.png',
   './js/firebase-config.js',
   './js/utils.js',
+  './js/icons.js',
   './js/auth.js',
   './js/db.js',
   './js/blueprint.js',
   './js/export.js',
+  './js/modals.js',
+  './js/views.js',
   './js/app.js'
 ];
 
