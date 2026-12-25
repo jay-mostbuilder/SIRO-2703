@@ -1,0 +1,110 @@
+{
+  "entities": {
+    "AuthorizedUser": {
+      "description": "Authorized Google account with RBAC role (admin or vendor) and assigned vendor company name.",
+      "properties": {
+        "email": { "type": "string", "description": "Lowercased Google email address" },
+        "vendorName": { "type": "string", "description": "Official vendor company name (locked on vendor submissions)" },
+        "role": { "type": "string", "enum": ["admin", "vendor"] },
+        "active": { "type": "boolean", "description": "Whether account access is currently enabled" },
+        "createdByUid": { "type": "string", "description": "UID of admin who registered the account" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["email", "vendorName", "role", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "VendorDailyReport": {
+      "description": "Centralized daily subcontractor report with manpower, hours, activity, and blockers.",
+      "properties": {
+        "submittedByUid": { "type": "string" },
+        "submittedByEmail": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "projectName": { "type": "string" },
+        "area": { "type": "string" },
+        "date": { "type": "string" },
+        "foremanCount": { "type": "integer" },
+        "workerCount": { "type": "integer" },
+        "hoursNormal": { "type": "number" },
+        "hoursOvertime": { "type": "number" },
+        "activity": { "type": "string" },
+        "blocker": { "type": "string" },
+        "issueLocation": { "type": "string" },
+        "issueDesc": { "type": "string" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["submittedByUid", "submittedByEmail", "vendorName", "projectName", "area", "date", "foremanCount", "workerCount", "hoursNormal", "hoursOvertime", "activity", "createdAt", "updatedAt"]
+    },
+    "SubkonAttendance": {
+      "description": "Cloud-synced subcontractor worker attendance record.",
+      "properties": {
+        "submittedByUid": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "projectName": { "type": "string" },
+        "date": { "type": "string" },
+        "workerName": { "type": "string" },
+        "role": { "type": "string" },
+        "shift": { "type": "string" },
+        "status": { "type": "string" },
+        "checkInTime": { "type": "string" },
+        "checkOutTime": { "type": "string" },
+        "zone": { "type": "string" },
+        "apdChecked": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["submittedByUid", "vendorName", "projectName", "date", "workerName", "role", "shift", "status", "checkInTime", "checkOutTime", "zone", "apdChecked", "notes", "createdAt", "updatedAt"]
+    },
+    "SubkonActivity": {
+      "description": "Cloud-synced subcontractor activity progress record.",
+      "properties": {
+        "submittedByUid": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "projectName": { "type": "string" },
+        "date": { "type": "string" },
+        "shift": { "type": "string" },
+        "zone": { "type": "string" },
+        "category": { "type": "string" },
+        "activityTitle": { "type": "string" },
+        "description": { "type": "string" },
+        "manpowerCount": { "type": "integer" },
+        "progressPercent": { "type": "integer" },
+        "targetOutput": { "type": "string" },
+        "actualOutput": { "type": "string" },
+        "status": { "type": "string" },
+        "permitNumber": { "type": "string" },
+        "blockers": { "type": "string" },
+        "reportedBy": { "type": "string" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["submittedByUid", "vendorName", "projectName", "date", "shift", "zone", "category", "activityTitle", "description", "manpowerCount", "progressPercent", "targetOutput", "actualOutput", "status", "permitNumber", "blockers", "reportedBy", "createdAt", "updatedAt"]
+    },
+    "MaterialLog": {
+      "description": "Simple warehouse material withdrawal log for subcontractors.",
+      "properties": {
+        "submittedByUid": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "projectName": { "type": "string" },
+        "zone": { "type": "string" },
+        "date": { "type": "string" },
+        "materialName": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string" },
+        "takenBy": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["submittedByUid", "vendorName", "projectName", "zone", "date", "materialName", "quantity", "unit", "takenBy", "notes", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/authorized_users/{emailKey}": { "schema": "AuthorizedUser" },
+    "/vendor_daily_reports/{reportId}": { "schema": "VendorDailyReport" },
+    "/subkon_attendance/{attId}": { "schema": "SubkonAttendance" },
+    "/subkon_activities/{actId}": { "schema": "SubkonActivity" },
+    "/material_logs/{logId}": { "schema": "MaterialLog" }
+  }
+}

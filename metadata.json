@@ -1,0 +1,6 @@
+{
+  "name": "SIRO-2703",
+  "description": "Daily ICT data center trunking progress tracker with multi-sheet blueprints, line markings, issue pins, photo evidence, PIN role security, and A4/A3 PDF export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

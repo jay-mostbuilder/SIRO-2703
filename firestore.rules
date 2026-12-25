@@ -1,0 +1,358 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // AUTH & RBAC HELPERS
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    // Must match Kotlin encodeEmailKey(email) identically
+    function emailToKey(email) {
+      return email.lower()
+        .replace('@', '_at_')
+        .replace('\\.', '_dot_')
+        .replace('\\+', '_plus_')
+        .replace('-', '_dash_');
+    }
+
+    function currentUserEmailKey() {
+      return emailToKey(request.auth.token.email);
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email.lower() == 'rajabmulyadi94@gmail.com';
+    }
+
+    function isActiveAuthorizedByKey(emailKey) {
+      let docPath = /databases/$(database)/documents/authorized_users/$(emailKey);
+      return exists(docPath)
+        && get(docPath).data.active == true
+        && get(docPath).data.role in ['admin', 'vendor'];
+    }
+
+    function isAdminByKey(emailKey) {
+      let docPath = /databases/$(database)/documents/authorized_users/$(emailKey);
+      return exists(docPath)
+        && get(docPath).data.active == true
+        && get(docPath).data.role == 'admin';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() && isAdminByKey(currentUserEmailKey())
+      );
+    }
+
+    function isActiveAuthorizedUser() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() && isActiveAuthorizedByKey(currentUserEmailKey())
+      );
+    }
+
+    function vendorMatchesByKey(emailKey, data) {
+      let docPath = /databases/$(database)/documents/authorized_users/$(emailKey);
+      return exists(docPath)
+        && get(docPath).data.active == true
+        && get(docPath).data.vendorName is string
+        && get(docPath).data.vendorName.size() > 0
+        && data.vendorName == get(docPath).data.vendorName;
+    }
+
+    function hasLockedVendorMatch(data) {
+      return isAdmin() || (
+        isVerifiedUser() && vendorMatchesByKey(currentUserEmailKey(), data)
+      );
+    }
+
+    // =========================================================================
+    // COMMON VALIDATORS
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyStr(v, maxLen) {
+      return v is string && v.size() >= 1 && v.size() <= maxLen;
+    }
+
+    function isBoundedStr(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
+    function isValidDate(v) {
+      return v is string && v.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidEmail(v) {
+      return v is string && v.size() >= 5 && v.size() <= 160 && v.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidTimestamp(v) {
+      return v is timestamp && v <= request.time;
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATORS
+    // =========================================================================
+    function isValidAuthorizedUser(data, docId) {
+      return data.keys().hasAll(['email', 'vendorName', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'vendorName', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidEmail(data.email)
+        && data.email == data.email.lower()
+        && docId == emailToKey(data.email)
+        && isBoundedStr(data.vendorName, 120)
+        && data.role in ['admin', 'vendor']
+        && (data.role == 'admin' || data.vendorName.size() > 0)
+        && data.active is bool
+        && isNonEmptyStr(data.createdByUid, 128)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVendorDailyReport(data) {
+      return data.keys().hasAll(['submittedByUid', 'submittedByEmail', 'vendorName', 'projectName', 'area', 'date', 'foremanCount', 'workerCount', 'hoursNormal', 'hoursOvertime', 'activity', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['submittedByUid', 'submittedByEmail', 'vendorName', 'projectName', 'area', 'date', 'foremanCount', 'workerCount', 'hoursNormal', 'hoursOvertime', 'activity', 'blocker', 'issueLocation', 'issueDesc', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.submittedByUid, 128)
+        && isValidEmail(data.submittedByEmail)
+        && isNonEmptyStr(data.vendorName, 120)
+        && isBoundedStr(data.projectName, 120)
+        && isNonEmptyStr(data.area, 120)
+        && isValidDate(data.date)
+        && data.foremanCount is int && data.foremanCount >= 0 && data.foremanCount <= 1000
+        && data.workerCount is int && data.workerCount >= 0 && data.workerCount <= 5000
+        && data.hoursNormal is number && data.hoursNormal >= 0 && data.hoursNormal <= 24
+        && data.hoursOvertime is number && data.hoursOvertime >= 0 && data.hoursOvertime <= 24
+        && isBoundedStr(data.activity, 2000)
+        && (!('blocker' in data) || isBoundedStr(data.blocker, 1000))
+        && (!('issueLocation' in data) || isBoundedStr(data.issueLocation, 200))
+        && (!('issueDesc' in data) || isBoundedStr(data.issueDesc, 1000))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSubkonAttendance(data) {
+      return data.keys().hasAll(['submittedByUid', 'vendorName', 'projectName', 'date', 'workerName', 'role', 'shift', 'status', 'checkInTime', 'checkOutTime', 'zone', 'apdChecked', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['submittedByUid', 'vendorName', 'projectName', 'date', 'workerName', 'role', 'shift', 'status', 'checkInTime', 'checkOutTime', 'zone', 'apdChecked', 'notes', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.submittedByUid, 128)
+        && isNonEmptyStr(data.vendorName, 120)
+        && isBoundedStr(data.projectName, 120)
+        && isValidDate(data.date)
+        && isNonEmptyStr(data.workerName, 120)
+        && isNonEmptyStr(data.role, 80)
+        && isNonEmptyStr(data.shift, 40)
+        && data.status in ['Hadir', 'Lembur', 'Izin', 'Sakit', 'Alpha']
+        && isBoundedStr(data.checkInTime, 20)
+        && isBoundedStr(data.checkOutTime, 20)
+        && isNonEmptyStr(data.zone, 120)
+        && data.apdChecked is bool
+        && isBoundedStr(data.notes, 500)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSubkonActivity(data) {
+      return data.keys().hasAll(['submittedByUid', 'vendorName', 'projectName', 'date', 'shift', 'zone', 'category', 'activityTitle', 'description', 'manpowerCount', 'progressPercent', 'targetOutput', 'actualOutput', 'status', 'permitNumber', 'blockers', 'reportedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['submittedByUid', 'vendorName', 'projectName', 'date', 'shift', 'zone', 'category', 'activityTitle', 'description', 'manpowerCount', 'progressPercent', 'targetOutput', 'actualOutput', 'status', 'permitNumber', 'blockers', 'reportedBy', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.submittedByUid, 128)
+        && isNonEmptyStr(data.vendorName, 120)
+        && isBoundedStr(data.projectName, 120)
+        && isValidDate(data.date)
+        && isNonEmptyStr(data.shift, 40)
+        && isNonEmptyStr(data.zone, 120)
+        && isNonEmptyStr(data.category, 100)
+        && isNonEmptyStr(data.activityTitle, 200)
+        && isBoundedStr(data.description, 2000)
+        && data.manpowerCount is int && data.manpowerCount >= 0 && data.manpowerCount <= 5000
+        && data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100
+        && isBoundedStr(data.targetOutput, 120)
+        && isBoundedStr(data.actualOutput, 120)
+        && data.status in ['Planned', 'In Progress', 'Completed', 'Blocked']
+        && isBoundedStr(data.permitNumber, 80)
+        && isBoundedStr(data.blockers, 1000)
+        && isNonEmptyStr(data.reportedBy, 120)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMaterialLog(data) {
+      return data.keys().hasAll(['submittedByUid', 'vendorName', 'projectName', 'zone', 'date', 'materialName', 'quantity', 'unit', 'takenBy', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['submittedByUid', 'vendorName', 'projectName', 'zone', 'date', 'materialName', 'quantity', 'unit', 'takenBy', 'notes', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.submittedByUid, 128)
+        && isNonEmptyStr(data.vendorName, 120)
+        && isBoundedStr(data.projectName, 120)
+        && isNonEmptyStr(data.zone, 120)
+        && isValidDate(data.date)
+        && isNonEmptyStr(data.materialName, 160)
+        && data.quantity is number && data.quantity > 0 && data.quantity <= 1000000
+        && isNonEmptyStr(data.unit, 40)
+        && isNonEmptyStr(data.takenBy, 120)
+        && isBoundedStr(data.notes, 500)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    // =========================================================================
+    // COLLECTIONS
+    // =========================================================================
+
+    match /authorized_users/{emailKey} {
+      // Users may read ONLY their own authorization record; admins read/list all.
+      allow get: if isValidId(emailKey) && (
+        isAdmin() || (isVerifiedUser() && emailKey == currentUserEmailKey())
+      );
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(emailKey)
+        && isValidAuthorizedUser(request.resource.data, emailKey)
+        && request.resource.data.createdByUid == request.auth.uid;
+
+      allow update: if isAdmin()
+        && isValidId(emailKey)
+        && isValidAuthorizedUser(request.resource.data, emailKey)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.createdByUid == resource.data.createdByUid
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['vendorName', 'role', 'active', 'updatedAt']);
+
+      allow delete: if isAdmin()
+        && isValidId(emailKey)
+        && emailKey != emailToKey('rajabmulyadi94@gmail.com');
+    }
+
+    match /vendor_daily_reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid
+      );
+
+      allow create: if isActiveAuthorizedUser()
+        && isValidId(reportId)
+        && isValidVendorDailyReport(request.resource.data)
+        && request.resource.data.submittedByUid == request.auth.uid
+        && request.resource.data.submittedByEmail == request.auth.token.email.lower()
+        && hasLockedVendorMatch(request.resource.data);
+
+      allow update: if isActiveAuthorizedUser()
+        && isValidId(reportId)
+        && (isAdmin() || resource.data.submittedByUid == request.auth.uid)
+        && isValidVendorDailyReport(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.submittedByUid == resource.data.submittedByUid
+        && request.resource.data.submittedByEmail == resource.data.submittedByEmail
+        && (isAdmin() || request.resource.data.vendorName == resource.data.vendorName)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['vendorName', 'projectName', 'area', 'date', 'foremanCount', 'workerCount', 'hoursNormal', 'hoursOvertime', 'activity', 'blocker', 'issueLocation', 'issueDesc', 'updatedAt']);
+
+      allow delete: if isValidId(reportId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+    }
+
+    match /subkon_attendance/{attId} {
+      allow get: if isValidId(attId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid
+      );
+
+      allow create: if isActiveAuthorizedUser()
+        && isValidId(attId)
+        && isValidSubkonAttendance(request.resource.data)
+        && request.resource.data.submittedByUid == request.auth.uid
+        && hasLockedVendorMatch(request.resource.data);
+
+      allow update: if isActiveAuthorizedUser()
+        && isValidId(attId)
+        && (isAdmin() || resource.data.submittedByUid == request.auth.uid)
+        && isValidSubkonAttendance(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.submittedByUid == resource.data.submittedByUid
+        && (isAdmin() || request.resource.data.vendorName == resource.data.vendorName)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['vendorName', 'projectName', 'date', 'workerName', 'role', 'shift', 'status', 'checkInTime', 'checkOutTime', 'zone', 'apdChecked', 'notes', 'updatedAt']);
+
+      allow delete: if isValidId(attId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+    }
+
+    match /subkon_activities/{actId} {
+      allow get: if isValidId(actId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid
+      );
+
+      allow create: if isActiveAuthorizedUser()
+        && isValidId(actId)
+        && isValidSubkonActivity(request.resource.data)
+        && request.resource.data.submittedByUid == request.auth.uid
+        && hasLockedVendorMatch(request.resource.data);
+
+      allow update: if isActiveAuthorizedUser()
+        && isValidId(actId)
+        && (isAdmin() || resource.data.submittedByUid == request.auth.uid)
+        && isValidSubkonActivity(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.submittedByUid == resource.data.submittedByUid
+        && (isAdmin() || request.resource.data.vendorName == resource.data.vendorName)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['vendorName', 'projectName', 'date', 'shift', 'zone', 'category', 'activityTitle', 'description', 'manpowerCount', 'progressPercent', 'targetOutput', 'actualOutput', 'status', 'permitNumber', 'blockers', 'reportedBy', 'updatedAt']);
+
+      allow delete: if isValidId(actId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+    }
+
+    match /material_logs/{logId} {
+      allow get: if isValidId(logId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid
+      );
+
+      allow create: if isActiveAuthorizedUser()
+        && isValidId(logId)
+        && isValidMaterialLog(request.resource.data)
+        && request.resource.data.submittedByUid == request.auth.uid
+        && hasLockedVendorMatch(request.resource.data);
+
+      allow update: if isActiveAuthorizedUser()
+        && isValidId(logId)
+        && (isAdmin() || resource.data.submittedByUid == request.auth.uid)
+        && isValidMaterialLog(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.submittedByUid == resource.data.submittedByUid
+        && (isAdmin() || request.resource.data.vendorName == resource.data.vendorName)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['vendorName', 'projectName', 'zone', 'date', 'materialName', 'quantity', 'unit', 'takenBy', 'notes', 'updatedAt']);
+
+      allow delete: if isValidId(logId) && (
+        isAdmin() || (isActiveAuthorizedUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

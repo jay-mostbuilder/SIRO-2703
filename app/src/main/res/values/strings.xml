@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">SIRO-2703</string>
+    <string name="app_badge_ict">ICT DC</string>
+    <string name="cd_app_logo">SIRO-2703 Logo</string>
+    <string name="cd_admin_setup">Project Admin Setup</string>
+    <string name="cd_back">Kembali</string>
+    <string name="cd_close">Tutup</string>
+    <string name="cd_zoom_in">Zoom In</string>
+    <string name="cd_zoom_out">Zoom Out</string>
+    <string name="cd_reset_view">Reset View</string>
+    <string name="cd_undo">Undo</string>
+    <string name="cd_redo">Redo</string>
+    <string name="cd_copy">Copy</string>
+    <string name="cd_cut">Cut</string>
+    <string name="cd_delete">Hapus</string>
+    <string name="cd_add_sheet">Tambah Sheet Denah Baru</string>
+    <string name="cd_upload_blueprint">Upload Denah</string>
+    <string name="cd_prev_page">Halaman Sebelumnya</string>
+    <string name="cd_next_page">Halaman Berikutnya</string>
+    <string name="file_provider_authority" translatable="false">com.aistudio.sirotrunking.kpxmqz.fileprovider</string>
+</resources>
