@@ -242,7 +242,9 @@ class SiroViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            repo.ensureSeeded()
+            runCatching { repo.ensureSeeded() }.onFailure { err ->
+                showToast("Peringatan database lokal: ${err.localizedMessage ?: "gagal inisialisasi"}")
+            }
             val coreFlow = combine(
                 repo.projects,
                 repo.reports,

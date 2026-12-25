@@ -18,8 +18,18 @@ import java.util.UUID
 
 class CloudRepository(context: Context) {
 
+    private val appContext = context.applicationContext
+
+    init {
+        runCatching {
+            if (com.google.firebase.FirebaseApp.getApps(appContext).isEmpty()) {
+                com.google.firebase.FirebaseApp.initializeApp(appContext)
+            }
+        }
+    }
+
     private val db: FirebaseFirestore = FirebaseFirestore.getInstance(
-        context.getString(R.string.firestore_database_id)
+        appContext.getString(R.string.firestore_database_id)
     )
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 

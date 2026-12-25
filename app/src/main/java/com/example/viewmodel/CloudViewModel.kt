@@ -67,8 +67,9 @@ data class CloudUiState(
 
 class CloudViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repo = CloudRepository(application)
-    private val auth = FirebaseAuth.getInstance()
+    private val repoResult = runCatching { CloudRepository(application) }
+    private val repo: CloudRepository? = repoResult.getOrNull()
+    private val auth: FirebaseAuth? = runCatching { FirebaseAuth.getInstance() }.getOrNull()
 
     private val _state = MutableStateFlow(CloudUiState())
     val state: StateFlow<CloudUiState> = _state.asStateFlow()
@@ -78,19 +79,29 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
     private var autoSignInAttempted = false
 
     init {
-        val current = auth.currentUser
-        if (current != null) {
-            resolveAuthorizationFor(current)
+        val initError = repoResult.exceptionOrNull()
+        if (initError != null || repo == null || auth == null) {
+            _state.update {
+                it.copy(
+                    authState = CloudAuthState.SignedOut,
+                    authError = "Inisialisasi cloud gagal: ${initError?.localizedMessage ?: "Firebase belum siap."}"
+                )
+            }
         } else {
-            _state.update { it.copy(authState = CloudAuthState.SignedOut) }
+            val current = auth.currentUser
+            if (current != null) {
+                resolveAuthorizationFor(current)
+            } else {
+                _state.update { it.copy(authState = CloudAuthState.SignedOut) }
+            }
         }
     }
 
     fun tryAutoSignIn(activity: Activity, serverClientId: String) {
-        if (autoSignInAttempted || auth.currentUser != null) return
+        if (autoSignInAttempted || auth == null || auth.currentUser != null) return
         autoSignInAttempted = true
         viewModelScope.launch {
-            val user = attemptSilentGoogleSignIn(activity, serverClientId)
+            val user = runCatching { attemptSilentGoogleSignIn(activity, serverClientId) }.getOrNull()
             if (user != null) {
                 resolveAuthorizationFor(user)
             }
@@ -99,6 +110,12 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signInWithGoogle(activity: Activity, serverClientId: String) {
         if (_state.value.isSigningIn) return
+        if (repo == null || auth == null) {
+            _state.update {
+                it.copy(authError = "Koneksi Firebase belum tersedia di perangkat ini.")
+            }
+            return
+        }
         _state.update { it.copy(isSigningIn = true, authError = null) }
         viewModelScope.launch {
             val res = signInWithGoogleInteractive(activity, serverClientId)
@@ -117,7 +134,7 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun retryAuthorizationCheck() {
-        val user = auth.currentUser
+        val user = auth?.currentUser
         if (user != null) {
             resolveAuthorizationFor(user)
         } else {
@@ -169,10 +186,19 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val activeRepo = repo ?: run {
+            _state.update {
+                it.copy(
+                    authState = CloudAuthState.SignedOut,
+                    authError = "Koneksi Firebase belum tersedia di perangkat ini."
+                )
+            }
+            return
+        }
         _state.update { it.copy(authState = CloudAuthState.Loading) }
         authDocJob?.cancel()
         authDocJob = viewModelScope.launch {
-            repo.observeOwnAuthorizedRecord(email).collect { record ->
+            activeRepo.observeOwnAuthorizedRecord(email).collect { record ->
                 when {
                     record == null -> {
                         cancelDataListeners()
@@ -220,31 +246,32 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startDataListeners(user: CloudAuthState.Authorized) {
         cancelDataListeners()
+        val activeRepo = repo ?: return
         val jobs = mutableListOf<Job>()
         if (user.isAdmin) {
             jobs += viewModelScope.launch {
-                repo.observeAllAuthorizedUsers().collect { list ->
+                activeRepo.observeAllAuthorizedUsers().collect { list ->
                     _state.update { it.copy(authorizedUsers = list) }
                 }
             }
         }
         jobs += viewModelScope.launch {
-            repo.observeVendorDailyReports(user.isAdmin, user.uid).collect { list ->
+            activeRepo.observeVendorDailyReports(user.isAdmin, user.uid).collect { list ->
                 _state.update { it.copy(vendorReports = list) }
             }
         }
         jobs += viewModelScope.launch {
-            repo.observeAttendances(user.isAdmin, user.uid).collect { list ->
+            activeRepo.observeAttendances(user.isAdmin, user.uid).collect { list ->
                 _state.update { it.copy(cloudAttendances = list) }
             }
         }
         jobs += viewModelScope.launch {
-            repo.observeActivities(user.isAdmin, user.uid).collect { list ->
+            activeRepo.observeActivities(user.isAdmin, user.uid).collect { list ->
                 _state.update { it.copy(cloudActivities = list) }
             }
         }
         jobs += viewModelScope.launch {
-            repo.observeMaterialLogs(user.isAdmin, user.uid).collect { list ->
+            activeRepo.observeMaterialLogs(user.isAdmin, user.uid).collect { list ->
                 _state.update { it.copy(materialLogs = list) }
             }
         }
@@ -278,9 +305,10 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
         if (role == CLOUD_ROLE_VENDOR && cleanVendor.isBlank()) {
             return "Nama perusahaan vendor wajib diisi untuk akun Vendor."
         }
+        val activeRepo = repo ?: return "Koneksi Firebase belum tersedia."
         _state.update { it.copy(showVendorAccountDialog = false, editingVendorAccount = null) }
         viewModelScope.launch {
-            val res = repo.upsertAuthorizedUser(cleanEmail, cleanVendor, role, active, isExisting)
+            val res = activeRepo.upsertAuthorizedUser(cleanEmail, cleanVendor, role, active, isExisting)
             res.onSuccess {
                 onResult(if (isExisting) "Akun vendor diperbarui" else "Akun vendor berhasil didaftarkan")
             }.onFailure { err ->
@@ -291,8 +319,9 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleVendorActive(acc: AuthorizedUserDoc, nextActive: Boolean, onResult: (String) -> Unit) {
+        val activeRepo = repo ?: return
         viewModelScope.launch {
-            val res = repo.toggleAuthorizedUserActive(acc.id, nextActive)
+            val res = activeRepo.toggleAuthorizedUserActive(acc.id, nextActive)
             res.onSuccess {
                 onResult("${acc.vendorName.ifBlank { acc.email }} ${if (nextActive) "diaktifkan" else "dinonaktifkan"}")
             }.onFailure {
@@ -302,8 +331,9 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteVendorAccount(acc: AuthorizedUserDoc, onResult: (String) -> Unit) {
+        val activeRepo = repo ?: return
         viewModelScope.launch {
-            val res = repo.deleteAuthorizedUser(acc.id)
+            val res = activeRepo.deleteAuthorizedUser(acc.id)
             res.onSuccess { onResult("Akun ${acc.email} dihapus") }
                 .onFailure { onResult("Gagal menghapus akun.") }
         }
@@ -346,10 +376,11 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
         if (draft.zone.isBlank()) return "Zona Kerja wajib diisi."
         if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(draft.date)) return "Format tanggal harus YYYY-MM-DD."
 
+        val activeRepo = repo ?: return "Koneksi Firebase belum tersedia."
         val finalDoc = draft.copy(vendorName = lockedVendor)
         _state.update { it.copy(editingMaterialLog = null, isEditingExistingMaterial = false) }
         viewModelScope.launch {
-            val res = repo.saveMaterialLog(finalDoc, isExisting)
+            val res = activeRepo.saveMaterialLog(finalDoc, isExisting)
             res.onSuccess {
                 onResult("Pengambilan material tersimpan ke cloud")
             }.onFailure { err ->
@@ -360,8 +391,9 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteMaterialLog(item: MaterialLogDoc, onResult: (String) -> Unit) {
+        val activeRepo = repo ?: return
         viewModelScope.launch {
-            repo.deleteMaterialLog(item.id)
+            activeRepo.deleteMaterialLog(item.id)
                 .onSuccess { onResult("Log material dihapus") }
                 .onFailure { onResult("Gagal menghapus log material.") }
         }
@@ -371,6 +403,7 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
     // CLOUD SYNC HELPERS FOR ATTENDANCE & ACTIVITY
     // =========================================================================
     fun syncAttendanceToCloud(att: SubkonAttendance, isExisting: Boolean, onError: (String) -> Unit = {}) {
+        val activeRepo = repo ?: return
         val authUser = _state.value.currentAuth ?: return
         val lockedVendor = if (authUser.isVendor) authUser.vendorName else att.vendorName
         val doc = CloudAttendanceDoc(
@@ -390,17 +423,19 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
             notes = att.notes
         )
         viewModelScope.launch {
-            repo.saveAttendance(doc, isExisting).onFailure {
+            activeRepo.saveAttendance(doc, isExisting).onFailure {
                 onError("Sinkronisasi absen gagal: ${it.message}")
             }
         }
     }
 
     fun deleteAttendanceFromCloud(id: String) {
-        viewModelScope.launch { repo.deleteAttendance(id) }
+        val activeRepo = repo ?: return
+        viewModelScope.launch { activeRepo.deleteAttendance(id) }
     }
 
     fun syncActivityToCloud(act: SubkonActivity, isExisting: Boolean, onError: (String) -> Unit = {}) {
+        val activeRepo = repo ?: return
         val authUser = _state.value.currentAuth ?: return
         val lockedVendor = if (authUser.isVendor) authUser.vendorName else act.vendorName
         val doc = CloudActivityDoc(
@@ -424,13 +459,14 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
             reportedBy = act.reportedBy.ifBlank { lockedVendor }
         )
         viewModelScope.launch {
-            repo.saveActivity(doc, isExisting).onFailure {
+            activeRepo.saveActivity(doc, isExisting).onFailure {
                 onError("Sinkronisasi activity gagal: ${it.message}")
             }
         }
     }
 
     fun deleteActivityFromCloud(id: String) {
-        viewModelScope.launch { repo.deleteActivity(id) }
+        val activeRepo = repo ?: return
+        viewModelScope.launch { activeRepo.deleteActivity(id) }
     }
 }
