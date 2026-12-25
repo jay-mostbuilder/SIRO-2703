@@ -89,7 +89,9 @@ export class BlueprintEditor {
         this.fitToView();
       } else {
         const img = new Image();
-        img.crossOrigin = 'anonymous';
+        if (this.imageUrl.startsWith('http://') || this.imageUrl.startsWith('https://')) {
+          img.crossOrigin = 'anonymous';
+        }
         img.onload = () => {
           this.image = img;
           this.worldWidth = img.naturalWidth || 1600;

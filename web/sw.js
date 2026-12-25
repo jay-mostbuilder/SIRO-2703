@@ -1,4 +1,4 @@
-const CACHE_NAME = 'siro-2703-shell-v2';
+const CACHE_NAME = 'siro-2703-shell-v3';
 const APP_SHELL = [
   './',
   './index.html',

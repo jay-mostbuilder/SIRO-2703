@@ -61,7 +61,7 @@ const state = {
   activities: [],
   materials: [],
   authorizedUsers: [],
-  mediaConfig: { provider: 'firestore', cloudName: '', uploadPreset: '', folder: 'siro2703' },
+  mediaConfig: { provider: 'firestore' },
   tool: 'line',
   activeStatusId: 'trunking',
   strokeWidth: 14,

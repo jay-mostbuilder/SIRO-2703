@@ -543,6 +543,8 @@ service cloud.firestore {
         allow get, list: if isActiveAuthorizedUser();
 
         allow create, update: if isActiveAuthorizedUser()
+          && exists(/databases/$(database)/documents/media_assets/$(assetId))
+          && (isAdmin() || get(/databases/$(database)/documents/media_assets/$(assetId)).data.ownerUid == request.auth.uid)
           && request.resource.data.keys().hasAll(['index', 'data'])
           && request.resource.data.keys().hasOnly(['index', 'data'])
           && request.resource.data.index is int && request.resource.data.index >= 0 && request.resource.data.index < 25

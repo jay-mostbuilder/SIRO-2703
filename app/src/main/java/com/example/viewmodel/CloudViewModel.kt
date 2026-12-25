@@ -610,7 +610,7 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             sync.storage.saveMediaConfig(cloudName, uploadPreset, folder)
-                .onSuccess { onResult("Konfigurasi Cloudinary tersimpan & aktif untuk APK + Web") }
+                .onSuccess { onResult("Penyimpanan media otomatis aktif lewat Firestore (tanpa API key).") }
                 .onFailure { onResult("Gagal menyimpan: ${it.message}") }
         }
     }

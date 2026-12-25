@@ -527,6 +527,7 @@ test('app_config/media allows admin write and active user read only', async () =
 test('media_assets and chunks allow active user upload/read and protect ownership', async () => {
   const aDb = adminCtx().firestore();
   const vDb = vendorACtx().firestore();
+  const vBDb = vendorBCtx().firestore();
   const uDb = testEnv.unauthenticatedContext().firestore();
 
   const assetMeta = {
@@ -548,6 +549,10 @@ test('media_assets and chunks allow active user upload/read and protect ownershi
   await assertSucceeds(vDb.collection('media_assets').doc('asset-1').set(assetMeta));
   await assertSucceeds(vDb.collection('media_assets').doc('asset-1').collection('chunks').doc('0').set({ index: 0, data: 'AAAA' }));
   await assertSucceeds(vDb.collection('media_assets').doc('asset-1').collection('chunks').doc('1').set({ index: 1, data: 'BBBB' }));
+  // Another vendor cannot overwrite or inject chunks into vendor A's asset
+  await assertFails(vBDb.collection('media_assets').doc('asset-1').collection('chunks').doc('0').set({ index: 0, data: 'EVIL' }));
+  // Cannot create orphan chunk without parent media_asset
+  await assertFails(vDb.collection('media_assets').doc('missing-asset').collection('chunks').doc('0').set({ index: 0, data: 'AAAA' }));
   // Oversized chunk rejected
   await assertFails(vDb.collection('media_assets').doc('asset-1').collection('chunks').doc('2').set({ index: 2, data: 'x'.repeat(500000) }));
   // Admin can read asset & chunks

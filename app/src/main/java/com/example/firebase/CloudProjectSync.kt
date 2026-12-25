@@ -27,7 +27,7 @@ import kotlinx.coroutines.tasks.await
 /**
  * Syncs Projects (including blueprint images), DailyReports (markings + photos),
  * Issues (marker + photos), and Activity photos between Room/local files and
- * Firebase Firestore + Firebase Storage so Android APK and Web PWA share real-time state.
+ * Firebase Firestore (including chunked media storage) so Android APK and Web PWA share real-time state.
  */
 class CloudProjectSync(context: Context) {
 
